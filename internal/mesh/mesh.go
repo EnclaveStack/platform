@@ -32,7 +32,9 @@ import (
 const (
 	ConfigPath = "/etc/es-mesh/config.json"
 	KeyPath    = "/var/lib/es-mesh/private.key"
-	wgConfPath = "/run/es-mesh/wg.conf"
+	// Recent Ubuntu versions (seen on 26.04) let the wg program read its settings only here (AppArmor), also in a container
+	// that has no AppArmor profile of its own, as in Docker-in-Docker.
+	wgConfPath = "/etc/wireguard/es0.conf"
 	nftPath    = "/run/es-mesh/rules.nft"
 	Interface  = "es0"
 	MTU        = 1420
