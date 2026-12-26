@@ -303,6 +303,13 @@ func (r *Reconciler) ensureTunnel(ctx context.Context, res *domain.Resource, rep
 	if err := r.syncEdge(ctx); err != nil { // the listener now trusts the connector's address
 		return nil, err
 	}
+	if s.Provider == api.TunnelRelay {
+		// The main machine learns the relay's address now, not at the next pass. Before that the relay can't reach
+		// the edge proxy, and a certificate asked for meanwhile fails and is tried again only a minute later.
+		if err := r.SyncMesh(ctx); err != nil {
+			r.Log.Warn("announce a relay", "resource_id", res.ID, "error", err) // the next pass tries again
+		}
+	}
 	if s.Provider == api.TunnelCloudflare {
 		hosts, err := r.syncIngress(ctx, res, s, out[OutputTunnelID].(string), ports)
 		if err != nil {
@@ -376,6 +383,7 @@ type observation struct {
 	connections int
 	failure     string // permanent: retrying won't help until the user changes something
 	waiting     string // why it isn't connected yet
+	unreached   string // a relay that runs but hasn't reached this machine: not ready to be used yet
 }
 
 // observe looks at a connector once, the way its provider tells.
@@ -465,6 +473,9 @@ func (r *Reconciler) observe(ctx context.Context, res *domain.Resource, s api.Tu
 		} else {
 			o.waiting = "The connector isn't running. " + last
 		}
+		if o.connected && s.Provider == api.TunnelRelay && !tunnel.RelayReached(st.Logs) {
+			o.unreached = "The relay runs, and hasn't reached this machine yet."
+		}
 		return o
 	}
 }
@@ -480,6 +491,9 @@ func (r *Reconciler) waitConnected(ctx context.Context, res *domain.Resource, s 
 		o := r.observe(ctx, res, s, c)
 		if o.failure != "" {
 			return nil, engine.Permanent(errors.New(o.failure))
+		}
+		if o.unreached != "" {
+			o.connected, o.waiting = false, o.unreached
 		}
 		if o.connected {
 			out := engine.Outputs{OutputConnections: o.connections}

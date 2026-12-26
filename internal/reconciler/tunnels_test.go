@@ -25,10 +25,13 @@ import (
 // Public access through the real API and reconciler on the fake engine, with an in-memory Cloudflare
 // and DNS (L2-014, L5-002 §11).
 
-func publicEnv(t *testing.T) (*testenv.Env, *client.Client) {
+func publicEnv(t *testing.T, more ...func(*server.Config)) (*testenv.Env, *client.Client) {
 	t.Helper()
 	env := testenv.Start(t, testenv.WithConfig(func(c *server.Config) {
 		c.TunnelConnectWait, c.TunnelCheck, c.TunnelDrift, c.TunnelRestart = 3*time.Second, time.Hour, time.Hour, 200*time.Millisecond
+		for _, f := range more {
+			f(c)
+		}
 	}))
 	c, _ := env.Token(t, api.ScopeWrite)
 	if _, err := c.CreateResource(context.Background(), api.KindApp, "web", api.AppSpec{Image: "nginx:1.27-alpine", Port: 80}); err != nil {
@@ -777,6 +780,22 @@ func TestAnEdgeMachineReachesOnlyItsRelayListeners(t *testing.T) {
 		}
 		return true
 	})
+}
+
+// A relay is ready once the main machine knows its address: a certificate asked for before that fails, and is
+// tried again only a minute later. The mesh's own pass is an hour away here. Found by TestEdgeMachine.
+func TestARelayIsAnnouncedBeforeItIsReady(t *testing.T) {
+	env, c := publicEnv(t, func(c *server.Config) { c.MeshEvery = time.Hour })
+	ctx := context.Background()
+	edge := env.AddEdge(t, c, "vps1")
+	relay, err := c.CreateResource(ctx, api.KindTunnel, "edge", api.TunnelSpec{Provider: api.TunnelRelay, Machine: "vps1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitReadyWithin(t, c, relay.ID, 15*time.Second)
+	if m := env.Fake.Mesh(); m == nil || len(m.Peers) != 1 || m.Peers[0].MachineID != edge.ID || len(m.Peers[0].Addresses) != 1 || len(m.Peers[0].Reach) != 2 {
+		t.Errorf("the relay is ready, and the main machine doesn't know it: %+v", m)
+	}
 }
 
 // A public domain leaves its name to the environment that has it, until its own project is the live one (ENV-07).

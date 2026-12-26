@@ -116,3 +116,30 @@ func TestReadingWhatAgentsReport(t *testing.T) {
 		t.Errorf("tailscale failure %q", why)
 	}
 }
+
+func TestARelayIsReachedOnceBothPortsAre(t *testing.T) {
+	up := func(p string) string {
+		return "[WARNING]  (8) : Server edge_" + p + "/edge is UP, reason: Layer4 check passed"
+	}
+	down := func(p string) string {
+		return "[WARNING]  (8) : Server edge_" + p + "/edge is DOWN, reason: Layer4 timeout"
+	}
+	for _, tc := range []struct {
+		name string
+		logs []string
+		want bool
+	}{
+		{"just started", []string{"[NOTICE]   (1) : Loading success."}, false},
+		{"one port", []string{up("http")}, false},
+		{"both ports", []string{up("https"), up("http")}, true},
+		{"one went away", []string{up("http"), up("https"), down("http")}, false},
+		{"back again", []string{up("http"), up("https"), down("http"), up("http")}, true},
+	} {
+		if got := RelayReached(tc.logs); got != tc.want {
+			t.Errorf("%s: %v", tc.name, got)
+		}
+	}
+	if cfg := string(RelayConfig("172.18.0.7", 12000, 12001)); strings.Count(cfg, "init-state down") != 2 {
+		t.Errorf("a relay must start down, or its log doesn't say when it first reaches home:\n%s", cfg)
+	}
+}
