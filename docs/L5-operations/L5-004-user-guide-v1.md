@@ -6,7 +6,7 @@
 | Document ID | L5-004-user-guide-v1 |
 | Layer | L5 — Operations |
 | Status | Draft |
-| Version | v12 |
+| Version | v13 |
 | Created | 2026-10-23 |
 | Last Updated | 2026-12-26 |
 | Owner | Soupler |
@@ -531,12 +531,12 @@ Create a token with the `editor` role (`enclave token create --name ci --role ed
 If you installed `enclave` without building (§1a), get the OpenTofu plug-in from the same release until it is published on the OpenTofu registry. Pick the zip for your computer from the release page (`terraform-provider-enclave_X.Y.Z_<os>_<arch>.zip`) and put it where OpenTofu looks for plug-ins on this computer:
 
 ```bash
-V=0.10.0; OS=darwin; ARCH=arm64      # your release, and linux / amd64 as they apply
+V=0.11.0; OS=darwin; ARCH=arm64      # your release, and linux / amd64 as they apply
 D=~/.terraform.d/plugins/registry.opentofu.org/enclavestack/enclave/$V/${OS}_$ARCH
 mkdir -p $D && unzip -o terraform-provider-enclave_${V}_${OS}_$ARCH.zip -d $D
 ```
 
-Then, in your files, ask for that version (`source = "enclavestack/enclave"`, `version = "0.10.0"`) and run `tofu init`. OpenTofu takes the plug-in from that folder instead of the registry.
+Then, in your files, ask for that version (`source = "enclavestack/enclave"`, `version = "0.11.0"`) and run `tofu init`. OpenTofu takes the plug-in from that folder instead of the registry.
 
 ## 9 · Connecting your own code to what you created
 
@@ -1760,3 +1760,4 @@ EnclaveStack doesn't start a database again empty as if nothing had happened. It
 | v10 | 2026-12-25 | Soupler | §18 move a product here: PostgreSQL 15, durable caches, private images, a command before each deploy, files that stay in S3, control-plane backup and restore, environments in one file: up, stop, copy and switch; §14 rows for them (L2-017) |
 | v11 | 2026-12-26 | Soupler | §18.6 one variable per environment; §18.8 the first day and dumps of a stopped environment; §18.10 keep it running on your own computer |
 | v12 | 2026-12-26 | Soupler | §19 keep apps apart and data safe; §11 removing volumes; §14 CPU limit and permissions (`L2-018`) |
+| v13 | 2026-12-26 | Soupler | §8.9: the OpenTofu plug-in example names release 0.11.0 |

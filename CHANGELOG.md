@@ -4,6 +4,14 @@ All notable changes to `platform` are recorded here. Every change — code, docs
 
 ## [Unreleased]
 
+## [0.11.0] — 2026-12-26
+
+Bring a product from another cloud (`L2-017`): one file describes it, and `enclave up`, `stop`, `start`, `copy` and `switch` bring it up anywhere, turn it off, copy its data with personal columns masked, and move production. With it: durable caches, private images, a command before each deploy, buckets that stay at another provider, encrypted backups with one of EnclaveStack itself, dumps to and from other databases, a server that runs as a service and keeps its computer awake, and Colima without any setting. Several products on one computer are kept apart (`L2-018`): a private network per project, CPU and process limits, and data that survives `docker system prune --all --volumes`. Install with `brew install enclavestack/tap/enclave` or `curl -fsSL https://enclavestack.soupler.com/install.sh | sh`, or run `ghcr.io/enclavestack/enclave:0.11.0`.
+
+**Upgrading from 0.10.0:** stop the server, install, start it. The database upgrades itself at the first start, so copy `~/.enclave` first: to go back to 0.10.0, use that copy. 0.10.0 does start on an upgraded folder, but it doesn't know what 0.11.0 added. The network between machines and any relay are replaced once, which interrupts them for a moment. Other machines need the same version.
+
+Existing projects keep their shared network; only new ones get their own. An existing app gets the process limit and fewer container permissions at its next deploy: if its image uses `sudo`, set `--docker-permissions` first. Data in a live project can't be deleted until the live mark is taken off.
+
 ### Added
 - **Apps kept apart, and data that survives mistakes (2026-12-26, `L2-018`, ADR-068 – ADR-071).**
   - **A network per project** (ISO-*). A project made from now on has a private network of its own, on every machine; nothing in another project can connect to it. `default` and existing projects keep the shared one. CLI: `enclave project get`; CON-98, TF-66 (`isolated`).
@@ -11,9 +19,6 @@ All notable changes to `platform` are recorded here. Every change — code, docs
   - **Docker's clean-up commands can't remove data** (DAT-01). A small idle container holds every volume, so `docker system prune --all` and `docker volume prune --all` leave them alone, also while a project is stopped. The images such a clean-up removes come back when the project starts: EnclaveStack's own helpers and apps built from Git are built again, the apps from the commit they served.
   - **Lost data isn't replaced by an empty database** (DAT-02, DAT-03). The resource fails and says what happened. `enclave start-empty` or **Start empty** goes on without the data. CON-97, CLI-80.
   - **Nothing that holds data can be deleted in a live project** (DAT-04) until the mark is taken away: `enclave project update NAME --live=false`, a new flag. This also stops `enclave up --prune` there.
-
-- **Fixed: containers sometimes couldn't reach a resource on another machine.** On every network but the default one, the mesh container didn't have the hardware address that stand-ins send to: Docker accepts one when a container joins another network, but ignores it. A container that learned the stand-in's address first got no answer. The mesh now sets the address itself, also after a restart, and a stand-in that is made again keeps its own. Found by `TestTwoMachines`.
-- **Fixed: a job couldn't reach another machine in its first seconds.** With several machines, a job's run was announced to the others only at the next pass, up to 5 seconds later, so a short command failed. Now its container is made, the other machines learn its address, and then it starts. The same goes for functions. Found by `TestTwoMachines`.
 
 - **Bring a product from another cloud, part 1 (2026-12-25, `L2-017`).** The first part of portable environments, each from the console, the CLI and OpenTofu.
   - **Durable caches** (RED-*, ADR-061). A cache's `mode` is `cache` (the default, as before) or `durable`: nothing is evicted, and writes are refused when it's full. For queues, sessions and locks. CON-89, CLI-65, TF-59.
@@ -34,7 +39,7 @@ All notable changes to `platform` are recorded here. Every change — code, docs
   - **Dumps to and from other databases** (ENV-14): `enclave db dump` and `enclave db load` exchange the engine's own dumps with a database EnclaveStack doesn't run, such as Amazon RDS. A dump that can't be loaded whole changes nothing. Both work while the project is stopped. CLI-75, CLI-76.
   - **One variable per environment** (ENV-15). An environment's `env` and `secretEnv` go over the common ones variable by variable, and `null` leaves one out; before, naming one meant repeating all.
   - **Data before going live** (ENV-16). `enclave up ENV --not-live` holds back the live mark, so a new installation can load its old database first.
-  - **A server that stays on** (HOM-01, HOM-02), for serving from a computer at home. `enclave server install` runs it as a service that starts at login, `enclave server uninstall` removes it, and `--keep-awake` keeps the computer from sleeping. CLI-77, CLI-78. The services themselves are only checked by hand, and not yet.
+  - **A server that stays on** (HOM-01, HOM-02), for serving from a computer at home. `enclave server install` runs it as a service that starts at login, `enclave server uninstall` removes it, and `--keep-awake` keeps the computer from sleeping. CLI-77, CLI-78. On a Mac, checked by hand: after a restart of the computer the server was back about 40 s after the boot and found Colima, which started later; after a crash, in about 1 s. Not tried on Linux yet.
   - `enclave up` waits for what an earlier, interrupted run was still changing before it says it is done. `--server` takes a name from `enclave login --name`.
   - **A project can be paused or stopped**, and marked **live**. Resources that are off have the new phase `stopped`; their data, addresses and settings stay, and alerts are quiet about them. Console: **Settings › Projects** (CON-94). OpenTofu: `state` on `enclave_project` (TF-64).
   - **Checked copies.** `POST /resources/{id}/export`, `PUT /resources/{id}/import` and `POST /resources/{id}/undo-copy` for databases, caches and volumes. Every copy is compared with its source, the earlier data is kept, and PostgreSQL can leave out tables and mask columns. A live project is never copied into (`PROJECT_LIVE`).
@@ -48,6 +53,8 @@ All notable changes to `platform` are recorded here. Every change — code, docs
 - **Neutral examples everywhere (2026-12-26).** The docs use `example.com` and an invented product, Acme, instead of a real product and its owner.
 
 ### Fixed
+- **Containers sometimes couldn't reach a resource on another machine.** On every network but the default one, the mesh container didn't have the hardware address that stand-ins send to: Docker accepts one when a container joins another network, but ignores it. A container that learned the stand-in's address first got no answer. The mesh now sets the address itself, also after a restart, and a stand-in that is made again keeps its own. Found by `TestTwoMachines`.
+- **A job couldn't reach another machine in its first seconds.** With several machines, a job's run was announced to the others only at the next pass, up to 5 seconds later, so a short command failed. Now its container is made, the other machines learn its address, and then it starts. The same goes for functions. Found by `TestTwoMachines`.
 
 - **A relay serves again about 0.5 s after the home side is back, instead of up to 2 s.** While its health check calls a port down it closes every visitor's connection, and it looked only every 2 s. It now looks every 500 ms while down (ADR-052). Existing relays are replaced once, after the upgrade.
 - **Colima works without setting anything (2026-12-26).** EnclaveStack looked only for Docker Desktop, once, at start. It now uses the first engine that answers, Colima included, and finds one that starts later, which matters for the server as a service. `DOCKER_HOST` still wins.
@@ -104,7 +111,6 @@ The first published release: install it with `brew install enclavestack/tap/encl
 
 ### Changed
 - **Version 0.9.0 (2026-10-25).** The Unreleased entries moved under this version, so the Release workflow has its notes (`L4-002` §3). The version a source build reports without a tag is now `0.10.0-dev`.
-
 
 ### Added
 - **Install without building (2026-10-25, ADR-054, `L4-002` §3, issue #3).** Pushing a `vX.Y.Z` tag on `main` now publishes a release, so EnclaveStack installs without Go, Node or the source:

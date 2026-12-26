@@ -6,7 +6,7 @@
 | Document ID | L5-002-test-strategy-v1 |
 | Layer | L5 — Operations |
 | Status | Draft |
-| Version | v22 |
+| Version | v23 |
 | Created | 2026-10-20 |
 | Last Updated | 2026-12-26 |
 | Owner | Soupler |
@@ -183,7 +183,7 @@ CI runs `make engine-qemu` on a Linux runner with `/dev/kvm` (`L4-002`); macOS H
 | Built-binary e2e | `tests/e2e/environments_test.go`, `portable_test.go` | A product brought up, copied, switched, failed and switched back; a machine's data deleted and brought back from S3 (MinIO) | `make e2e` |
 | Edge machine | `tests/e2e/edge_test.go` | §11, now in CI's **Machines E2E** as well | `make e2e-machines EDGE=1` |
 | CLI, provider, console | As in §11 | Each field and action on all three surfaces | `make provider-acceptance`, `pnpm test`, `make console-e2e` |
-| Live (by hand) | `L5-001` §2l | The service after a restart, two real machines, AWS S3 and ECR, Route 53 and Cloudflare. **Not done yet** | — |
+| Live (by hand) | `L5-001` §2l | **Done on a Mac, 2026-12-26:** the service after a restart and after a crash, with Colima starting later. **Not done yet:** the service on Linux, two real machines, AWS S3 and ECR, Route 53 and Cloudflare | — |
 
 ## 13 · Isolation and data protection suites (`L2-018`)
 
@@ -222,3 +222,4 @@ The unlimited commands (`docker system prune --all --volumes`, `docker volume pr
 | v20 | 2026-10-24 | Soupler | §11 public access suites: validation, the Cloudflare plug-in against a fake, the gate, the fake engine, real Docker (with the gate-reachability spike), edge machine e2e, surfaces, live checks (L2-014) |
 | v21 | 2026-12-26 | Soupler | §12 portable environments suites (`L2-017`); the edge machine e2e runs in CI |
 | v22 | 2026-12-26 | Soupler | §13 isolation and data protection suites (`L2-018`) |
+| v23 | 2026-12-26 | Soupler | §12: the service checked after a restart on a Mac |

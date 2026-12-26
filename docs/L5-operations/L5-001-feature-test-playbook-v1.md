@@ -6,7 +6,7 @@
 | Document ID | L5-001-feature-test-playbook-v1 |
 | Layer | L5 — Operations & GTM |
 | Status | Draft |
-| Version | v36 |
+| Version | v37 |
 | Created | 2026-10-20 |
 | Last Updated | 2026-12-26 |
 | Owner | Soupler |
@@ -681,7 +681,7 @@ The console runs against the in-memory mock with `VITE_ENCLAVE_API=mock pnpm dev
 - **Golden path**: with a set-up server stopped, `enclave server install --keep-awake` → the console answers. `pmset -g assertions` (macOS) lists `caffeinate`. End the server's process → it is back within seconds. Log out and in → it runs. `enclave server install --keep-awake --rate-limit 50` replaces it.
 - **Remove**: `enclave server uninstall` → the console stops answering, apps keep running, `~/.enclave` is untouched, and `caffeinate` is gone.
 - **Error paths**: `install` on an empty data folder → a usage error that says to finish the setup; `uninstall` when nothing is installed → a usage error.
-- **Automated**: `internal/agent` (`TestServerService`), `internal/cli` (`TestServerInstall`, `TestKeepAwake`). launchd and systemd themselves are only checked by hand.
+- **Automated**: `internal/agent` (`TestServerService`), `internal/cli` (`TestServerInstall`, `TestKeepAwake`). launchd and systemd themselves are only checked by hand: launchd on 2026-12-26 (macOS, Colima), back about 40 s after a boot and about 1 s after a crash; systemd not yet.
 
 ## 2m · Isolation and data protection walk-throughs (`L2-018`)
 
@@ -757,3 +757,4 @@ The console runs against the in-memory mock with `VITE_ENCLAVE_API=mock pnpm dev
 | v34 | 2026-12-25 | Soupler | §2l: durable caches, private images, before deploy, control-plane backup, outside buckets, environments (`L2-017`) |
 | v35 | 2026-12-26 | Soupler | §2l: one variable per environment, `--not-live`, a dump of a stopped project, the server as a service |
 | v36 | 2026-12-26 | Soupler | §2m isolation and data protection walk-throughs (`L2-018`) |
+| v37 | 2026-12-26 | Soupler | §2l: the service walked on a Mac |
