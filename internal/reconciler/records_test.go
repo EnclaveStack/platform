@@ -147,3 +147,75 @@ func TestZoneCredentialsAndMissingZonesAreClear(t *testing.T) {
 		t.Errorf("a second zone for the same provider and name: %v", err)
 	}
 }
+
+// Two environments have the same names, and a name points at one place: the live environment (L3-002 §19.6, ENV-07).
+func TestANameFollowsTheLiveEnvironment(t *testing.T) {
+	env := testenv.Start(t)
+	admin, _ := env.Token(t, "")
+	ctx := context.Background()
+	env.DNS.AddZone("example.com")
+	yes, no := true, false
+	recs := map[string]api.Resource{}
+	for i, p := range []string{"prod", "stage"} {
+		if _, err := admin.CreateProject(ctx, api.CreateProject{Name: p}); err != nil {
+			t.Fatal(err)
+		}
+		if p == "prod" {
+			if _, err := admin.UpdateProject(ctx, p, api.UpdateProject{Live: &yes}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		c := admin.InProject(p)
+		if _, err := c.CreateResource(ctx, api.KindSecret, "cf-token", api.SecretSpec{Value: `{"apiToken":"t"}`}); err != nil {
+			t.Fatal(err)
+		}
+		z, err := c.CreateResource(ctx, api.KindZone, "example", api.ZoneSpec{Provider: api.ProviderCloudflare, Zone: "example.com", CredentialsSecret: "cf-token"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		waitReadyWithin(t, c, z.ID, 10*time.Second)
+		r, err := c.CreateResource(ctx, api.KindRecord, "api", api.RecordSpec{Zone: "example", Name: "api", Type: "A", Values: []string{[]string{"192.0.2.1", "192.0.2.2"}[i]}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		recs[p] = waitReadyWithin(t, c, r.ID, 10*time.Second)
+	}
+	points := func() string {
+		if got := env.DNS.Lookup("api.example.com", "A"); got != nil {
+			return got.Values[0]
+		}
+		return ""
+	}
+	if points() != "192.0.2.1" || recs["stage"].Outputs["dnsHeld"] != true || recs["stage"].Outputs["owned"] != nil {
+		t.Fatalf("a second environment moved the live one's name: %s %v", points(), recs["stage"].Outputs)
+	}
+	if eventTypes(t, admin, recs["stage"].ID)["record_held"] != 1 {
+		t.Error("no record_held event")
+	}
+
+	// Moving the live mark moves the name.
+	if _, err := admin.UpdateProject(ctx, "prod", api.UpdateProject{Live: &no}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := admin.UpdateProject(ctx, "stage", api.UpdateProject{Live: &yes}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, 10*time.Second, func() bool { return points() == "192.0.2.2" })
+	if r := waitReadyWithin(t, admin, recs["stage"].ID, 10*time.Second); r.Outputs["dnsHeld"] != nil || r.Outputs["owned"] != true {
+		t.Errorf("the new holder's outputs: %v", r.Outputs)
+	}
+
+	// Deleting the old environment's record leaves the name to the one that has it now; the holder's own removes it.
+	for _, step := range []struct{ project, left string }{{"prod", "192.0.2.2"}, {"stage", ""}} {
+		id := recs[step.project].ID
+		if _, err := admin.DeleteResource(ctx, id, nil); err != nil {
+			t.Fatal(err)
+		}
+		if err := admin.WaitGone(ctx, id, 10*time.Millisecond); err != nil {
+			t.Fatal(err)
+		}
+		if points() != step.left {
+			t.Errorf("after deleting %s's record the name points at %q, want %q", step.project, points(), step.left)
+		}
+	}
+}

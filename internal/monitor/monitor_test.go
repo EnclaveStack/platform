@@ -617,3 +617,39 @@ func TestEachMachineHasItsOwnMetrics(t *testing.T) {
 		t.Errorf("an unknown machine: %v", err)
 	}
 }
+
+// A resource that is off with its project is off on purpose: its alerts say nothing, and one that was firing is resolved.
+func TestAlertsAreQuietAboutAStoppedProject(t *testing.T) {
+	env := testenv.Start(t)
+	c, _ := env.Token(t, "")
+	app := create(t, c, api.KindApp, "web", api.AppSpec{Image: "nginx"})
+	hook := newReceiver(t)
+	create(t, c, api.KindSecret, "hook-key", api.SecretSpec{Value: "signing-key"})
+	create(t, c, api.KindChannel, "ops-hook", api.ChannelSpec{Type: api.ChannelWebhook, Webhook: &api.WebhookTarget{URL: hook.srv.URL + "/alerts", Secret: "hook-key"}})
+	high := 10.0
+	conditions := map[string]api.AlertCondition{
+		"crashing": {Type: api.ConditionCrashLoop, Resources: []string{"app/web"}, Restarts: 3, WindowMinutes: 10},
+		"broken":   {Type: api.ConditionFailed, Resources: []string{"app/web"}},
+		"busy":     {Type: api.ConditionMetric, Resources: []string{"app/web"}, Metric: api.MetricCPU, Operator: api.OperatorAbove, Threshold: &high, ForMinutes: 1},
+	}
+	ids := map[string]string{}
+	for name, cond := range conditions {
+		ids[name] = create(t, c, api.KindAlert, name, api.AlertSpec{Condition: cond, Channels: []string{"ops-hook"}}).ID
+	}
+	state := api.ProjectPaused
+	if _, err := c.UpdateProject(ctx, api.DefaultProject, api.UpdateProject{State: &state}); err != nil {
+		t.Fatal(err)
+	}
+	testenv.Eventually(t, 10*time.Second, "web stopped", func() bool {
+		r, _ := c.GetResource(ctx, app.ID)
+		return r.Status.Phase == api.PhaseStopped
+	})
+	if err := env.Monitor.EvaluateOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for name, id := range ids {
+		if r, _ := c.GetResource(ctx, id); r.Outputs["state"] != api.AlertOK {
+			t.Errorf("%s says %v about a stopped app", name, r.Outputs["state"])
+		}
+	}
+}

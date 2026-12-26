@@ -6,6 +6,7 @@ const LABEL: Record<Phase, string> = {
   provisioning: 'Provisioning',
   ready: 'Ready',
   updating: 'Updating',
+  stopped: 'Stopped',
   deleting: 'Deleting',
   failed: 'Failed',
 };
@@ -16,6 +17,7 @@ const TONE: Record<Phase, StatusTone> = {
   updating: 'busy',
   deleting: 'busy',
   ready: 'ok',
+  stopped: 'idle',
   failed: 'bad',
 };
 

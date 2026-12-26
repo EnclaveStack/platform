@@ -223,16 +223,9 @@ func (r *Reconciler) connectorFor(ctx context.Context, res *domain.Resource, s a
 		}
 		return tunnel.Ngrok(res.ID, token, s.Domain, ports.HTTPPort), out, nil
 	case api.TunnelCustom:
-		env := map[string]string{}
-		for k, v := range s.Env {
-			env[k] = v
-		}
-		for k, name := range s.SecretEnv {
-			v, err := r.secretValue(ctx, res.Project, name)
-			if err != nil {
-				return engine.Connector{}, nil, err
-			}
-			env[k] = v
+		env, err := r.environment(ctx, res.Project, s.Env, s.SecretEnv)
+		if err != nil {
+			return engine.Connector{}, nil, err
 		}
 		return tunnel.Custom(res.ID, s.Image, s.Command, env, ports.HTTPPort), out, nil
 	case api.TunnelRelay:

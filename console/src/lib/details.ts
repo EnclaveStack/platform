@@ -5,7 +5,7 @@
 /** Output keys → their labels. */
 export const OUTPUT_LABELS: Record<string, string> = {
   bucketCredentialsSecret: 'Bucket keys', machine: 'Machine', host: 'Host', port: 'Port', internalHost: 'Internal host', internalPort: 'Internal port', database: 'Database', username: 'Username',
-  passwordSecret: 'Password secret', endpoint: 'S3 endpoint', internalEndpoint: 'Internal S3 endpoint', bucket: 'Bucket',
+  passwordSecret: 'Password secret', endpoint: 'S3 endpoint', internalEndpoint: 'Internal S3 endpoint', externalBucket: 'Outside bucket', bucket: 'Bucket',
   credentialsSecret: 'Credentials secret', version: 'Version', valueUpdatedAt: 'Value updated',
   servingRevision: 'Serving revision', lastDeploy: 'Last deploy', builtCommit: 'Built commit', builtImage: 'Built image', lastBuild: 'Last build',
   nextRunAt: 'Next run', lastRunAt: 'Last run', lastRunStatus: 'Last run result', lastSuccessAt: 'Last successful backup', restoredFrom: 'Restored from',
@@ -25,6 +25,8 @@ export const OUTPUT_LABELS: Record<string, string> = {
   public: 'Public', tunnel: 'Tunnel', tunnelState: 'Tunnel connection', accessApplicationId: 'Access application',
   // v0.10 (L2-016)
   tls: 'Encrypted connections', exposedAddresses: 'Reachable at', initScript: 'Setup script', webhookUrl: 'Webhook URL', previews: 'Previews',
+  // v0.11 (L2-017)
+  copiedFrom: 'Data copied from', copiedAt: 'Data copied', copyFailed: 'Last copy failed', previousDataFrom: 'Data before the copy', dnsHeld: 'Name used elsewhere',
   previewOf: 'Preview of', previewRef: 'Built from', pullRequest: 'Pull request', expiresAt: 'Deleted after',
 };
 
@@ -69,6 +71,8 @@ export const DETAIL_HELP: Record<string, string> = {
   Engine: 'The software that runs it, and its version.',
   Version: 'The version that runs now.',
   Image: 'The container image or machine image it runs.',
+  'Image credentials': 'The secret its private image is pulled with.',
+  'Before each deploy': 'A command that must succeed before a new revision starts; if it fails, the old revision keeps serving.',
   Source: 'The Git repository and branch it is built from.',
   'Built commit': 'The commit the running image was built from.',
   'Built image': 'The image built from the source.',
@@ -80,11 +84,15 @@ export const DETAIL_HELP: Record<string, string> = {
   Replicas: 'How many copies run at once.',
   'Running replicas': 'How many copies run right now.',
   Memory: 'The most memory it may use; past it, it is restarted.',
-  'Max memory': 'The most memory the cache keeps; older keys are dropped past it.',
+  'Max memory': 'The most memory the cache keeps.',
+  'When full': 'What the cache does at its memory limit: evict keys, or refuse writes and keep every key.',
   Published: 'Whether it is reachable from this computer on a fixed port, not only inside EnclaveStack.',
   'Deploy strategy': 'How a change rolls out: rolling keeps it serving; recreate stops it first.',
   'Health check': 'How EnclaveStack decides it is working.',
   Versioning: 'Whether old versions of changed or deleted files are kept.',
+  'Lives in': 'Outside EnclaveStack means the files are at another provider: EnclaveStack uses the bucket and never creates, changes or deletes it.',
+  'Outside bucket': 'The bucket’s name at that provider.',
+  'Outside keys': 'The secret holding the keys EnclaveStack and your apps use for it. What they may do is set at that provider.',
   Size: 'How big it is.',
   'Root disk': 'The size of the VM’s main disk.',
   Disks: 'Extra disk volumes attached to the VM.',
@@ -132,6 +140,11 @@ export const DETAIL_HELP: Record<string, string> = {
   'Built from': 'The branch or pull request this preview builds.',
   'Pull request': 'The pull request it was made for.',
   'Deleted after': 'It is deleted then unless a push comes first.',
+  'Data copied from': 'The environment its data was last copied from.',
+  'Data copied': 'When that copy finished.',
+  'Last copy failed': 'Why the last copy was refused or taken back. Its data is as it was before.',
+  'Data before the copy': 'When the data that Undo the copy brings back was set aside.',
+  'Name used elsewhere': 'Yes means another environment answers for this DNS name. It moves here when this project is live.',
   Output: 'Where converted files go. {name} and {meta:<tag>} are filled in from each file.',
   Presets: 'Ready-made outputs it writes for each file.',
   Limits: 'Files at once, memory per file and the longest one file may take.',
@@ -180,6 +193,7 @@ export const DETAIL_HELP: Record<string, string> = {
   'Stored in': 'Where the backups are written.',
   Keeps: 'Which backups are kept; older ones are deleted.',
   'Key prefix': 'The folder the backups are written under.',
+  'Encrypted with': 'The secret whose passphrase opens the backups. Keep a copy of the passphrase outside EnclaveStack: without it they can’t be opened.',
   'Last successful backup': 'When the last backup that worked finished.',
   // Monitoring
   State: 'Whether the alert is firing now.',

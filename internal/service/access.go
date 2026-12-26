@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/enclavestack/platform/internal/buckets"
 	"github.com/enclavestack/platform/internal/domain"
 	"github.com/enclavestack/platform/internal/store"
 	"github.com/enclavestack/platform/pkg/api"
@@ -19,6 +20,7 @@ import (
 func (s *Resources) bucketRefs(ctx context.Context, q *store.Queries, project string, grants []api.BucketGrant) ([]store.Ref, error) {
 	var refs []store.Ref
 	var missing []api.FieldError
+	var first *api.S3Destination
 	for i, g := range grants {
 		f := fmt.Sprintf("spec.bucketAccess[%d].bucket", i)
 		b, err := q.GetResourceByName(ctx, project, api.KindBucket, g.Bucket)
@@ -31,6 +33,17 @@ func (s *Resources) bucketRefs(ctx context.Context, q *store.Queries, project st
 			missing = append(missing, api.FieldError{Field: f, Code: api.FieldNotFound, Message: "The bucket " + g.Bucket + " is being deleted."})
 		default:
 			refs = append(refs, store.Ref{ToID: b.ID, Field: f})
+			d := buckets.Outside(b)
+			if i == 0 {
+				first = d
+			} else if !api.SameStore(first, d) && missing == nil {
+				missing = append(missing, api.FieldError{Field: f, Code: api.FieldNotAllowed,
+					Message: fmt.Sprintf("A program has one set of AWS variables, so %s must live where %s does, with the same credentials secret.", g.Bucket, grants[0].Bucket)})
+			}
+			if d != nil && g.Access != api.BucketReadWrite {
+				missing = append(missing, api.FieldError{Field: fmt.Sprintf("spec.bucketAccess[%d].access", i), Code: api.FieldNotAllowed,
+					Message: fmt.Sprintf("EnclaveStack can't limit the keys of %s, which is outside. Choose readwrite, and limit the keys where the bucket lives.", g.Bucket)})
+			}
 		}
 	}
 	if len(missing) > 0 {
@@ -49,7 +62,16 @@ func (s *Resources) syncBucketCredentials(ctx context.Context, q *store.Queries,
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
 		return "", err
 	}
-	if len(domain.BucketGrantsOf(spec)) == 0 {
+	grants := domain.BucketGrantsOf(spec)
+	outside := false
+	if len(grants) > 0 { // buckets outside come with keys of their own (ADR-065); all are, or none (bucketRefs)
+		b, err := q.GetResourceByName(ctx, r.ProjectName(), api.KindBucket, grants[0].Bucket)
+		if err != nil {
+			return "", err
+		}
+		outside = buckets.Outside(b) != nil
+	}
+	if len(grants) == 0 || outside {
 		if !mine {
 			return "", nil
 		}

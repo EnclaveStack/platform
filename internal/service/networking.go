@@ -202,7 +202,8 @@ func (s *Resources) checkLoadBalancersFollow(ctx context.Context, q *store.Queri
 	return nil
 }
 
-// zoneRefs checks a zone's credentials secret and that no other zone has the same provider and name.
+// zoneRefs checks a zone's credentials secret and that no other zone of the project has the same provider and name.
+// Another project may manage it too, as environments of one app do: a record is left to whoever wrote it (ENV-07).
 func (s *Resources) zoneRefs(ctx context.Context, q *store.Queries, r *domain.Resource, z api.ZoneSpec) ([]store.Ref, error) {
 	project := r.ProjectName()
 	sec, err := live(ctx, q, project, api.KindSecret, z.CredentialsSecret, "spec.credentialsSecret")
@@ -215,7 +216,7 @@ func (s *Resources) zoneRefs(ctx context.Context, q *store.Queries, r *domain.Re
 	}
 	for _, o := range others {
 		var os api.ZoneSpec
-		if o.ID != r.ID && json.Unmarshal(o.Spec, &os) == nil && os.Provider == z.Provider && os.Zone == z.Zone {
+		if o.ID != r.ID && o.ProjectName() == project && json.Unmarshal(o.Spec, &os) == nil && os.Provider == z.Provider && os.Zone == z.Zone {
 			return nil, api.Validation([]api.FieldError{{Field: "spec.zone", Code: api.FieldNotAllowed, Message: fmt.Sprintf("The zone %s already manages %s.", o.Name, z.Zone)}})
 		}
 	}

@@ -27,9 +27,10 @@ describe('validateApp', () => {
 });
 
 describe('other kinds', () => {
-  it('databases accept 16 and 17 only', () => {
+  it('databases accept 15 to 17 only', () => {
     expect(validateDatabase({ engine: 'postgres', version: '16' })).toEqual({});
-    expect(validateDatabase({ engine: 'postgres', version: '15' })['spec.version']).toBeDefined();
+    expect(validateDatabase({ engine: 'postgres', version: '15' })).toEqual({});
+    expect(validateDatabase({ engine: 'postgres', version: '14' })['spec.version']).toBeDefined();
   });
   it('caches bound max memory', () => {
     expect(validateCache({ engine: 'redis', version: '7', maxMemoryMiB: 128 })).toEqual({});

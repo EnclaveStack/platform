@@ -2,8 +2,10 @@ import { Alert, Button, Checkbox, Choice, ConfirmDialog, describedBy, Field, Fie
 import { useState, type FormEvent } from 'react';
 import { useApi } from '../api/context';
 import { RULES } from '../api/generated';
-import { ApiError, type Algorithm, type AppSpec, type BackupSpec, type DatabaseEngine, type DatabaseSpec, type DnsProvider, type DomainSpec, type FirewallSpec, type FunctionSpec, type JobSpec, type LoadBalancerSpec, type NetworkSpec, type Overlap, type HealthCheck, type HealthCheckType, type Kind, type RecordSpec, type RecordType, type Resource, type SnapshotSpec, type Strategy, type TlsMode, type TunnelProvider, type VMSpec, type VolumeSpec, type VolumeType, type ZoneSpec } from '../api/types';
+import { ApiError, type Algorithm, type AppSpec, type BackupSpec, type BucketSpec, type CacheMode, type CacheSpec, type DatabaseEngine, type DatabaseSpec, type DnsProvider, type DomainSpec, type FirewallSpec, type FunctionSpec, type JobSpec, type LoadBalancerSpec, type NetworkSpec, type Overlap, type HealthCheck, type HealthCheckType, type Kind, type RecordSpec, type RecordType, type Resource, type SnapshotSpec, type Strategy, type TlsMode, type TunnelProvider, type VMSpec, type VolumeSpec, type VolumeType, type ZoneSpec } from '../api/types';
 import { isPlaced, MachineFields, usePlacement } from '../components/MachineFields';
+import { useSession } from '../auth/session';
+import { isMachineAdmin } from '../lib/roles';
 import { BucketAccessEditor, grantRows, grantsOf, type GrantRow } from '../components/AccessFields';
 import { DiskPicker, freeDisks, IMAGE_TITLES, MountEditor, mountRows, mountsOf, VM_SIZES, type MountRow } from '../components/ComputeFields';
 import { DATA_IMMUTABLE, DATA_KINDS, useDataForm } from '../components/DataFields';
@@ -72,13 +74,19 @@ function scheduleHint(schedule: string, timeZone: string): string {
 }
 
 // Create and edit forms for every kind (L2-001 CON-14, CON-15; L2.5-002 §1–2).
+type SourceKind = 'database' | 'cache' | 'volume' | 'controlPlane';
+/** The ending of each source's backups (PostgreSQL's, for databases). */
+const SOURCE_EXT: Record<SourceKind, string> = { database: 'pgdump', cache: 'rdb', volume: 'tar.gz', controlPlane: 'tar.gz' };
+
 export function ResourceForm({ kind, existing, onDone, onReload, initialApp, initialSource, initialZone, initialSnapshot, initialSource2, initialProvider, initialTunnel }: Props) {
   const api = useApi();
   // A resource stays in its project; a new one goes to the current project (ADR-035, CON-45).
   const { createIn } = useProject();
+  const { state } = useSession();
+  const machineAdmin = isMachineAdmin(state.status === 'signed-in' ? state.session : null);
   const project = existing?.project ?? createIn;
   // Fresh each time the form opens, so secrets made elsewhere (CLI, OpenTofu) are offered.
-  const secrets = useLoad(`form-secrets:${kind}:${project}`, () => (kind === 'app' || kind === 'job' || kind === 'function' || kind === 'backup' || kind === 'zone' ? api.listResources('secret', project) : Promise.resolve([])));
+  const secrets = useLoad(`form-secrets:${kind}:${project}`, () => (kind === 'app' || kind === 'job' || kind === 'function' || kind === 'backup' || kind === 'bucket' || kind === 'zone' ? api.listResources('secret', project) : Promise.resolve([])));
   const secretNames = (secrets.data ?? []).filter((s) => s.status.phase !== 'deleting').map((s) => s.name);
   const apps = useLoad(`form-apps:${kind}:${project}`, () => (kind === 'domain' || kind === 'job' ? api.listResources('app', project) : Promise.resolve([])));
   const appNames = (apps.data ?? []).filter((a) => a.status.phase !== 'deleting').map((a) => a.name);
@@ -96,6 +104,7 @@ export function ResourceForm({ kind, existing, onDone, onReload, initialApp, ini
   const fsVolumes = live('volume').filter((v) => (v.spec as VolumeSpec).type === 'filesystem').map((v) => v.name);
   // Per-app bucket access (L2-011): the project's buckets.
   const bucketNames = live('bucket').map((b) => b.name);
+  const outsideNames = live('bucket').filter((b) => (b.spec as BucketSpec).external).map((b) => b.name);
   const snapshots = live('snapshot').filter((x) => x.status.phase === 'ready');
   const machine = useLoad(`form-machine:${kind}`, () => (kind === 'vm' ? api.getMachine() : Promise.resolve(null)));
   const noVMs = kind === 'vm' && !existing && machine.data?.vms && !machine.data.vms.available ? machine.data.vms.message : '';
@@ -156,6 +165,11 @@ export function ResourceForm({ kind, existing, onDone, onReload, initialApp, ini
   const pub = useDomainPublic(existing, initialTunnel);
   const edgeMachines = useLoad(`form-edge:${kind}`, () => (kind === 'tunnel' ? api.listMachines() : Promise.resolve([])));
   const [maxMemory, setMaxMemory] = useState(String(spec.maxMemoryMiB ?? RULES.cacheMemoryDefault));
+  const [cacheMode, setCacheMode] = useState<CacheMode>((kind === 'cache' ? (existing?.spec as CacheSpec | undefined)?.mode : undefined) ?? 'cache');
+  const [imageCreds, setImageCreds] = useState((existing?.spec as { imageCredentialsSecret?: string } | undefined)?.imageCredentialsSecret ?? '');
+  const [beforeCommand, setBeforeCommand] = useState((spec.beforeDeploy?.command ?? []).join('\n'));
+  const [beforeTimeout, setBeforeTimeout] = useState(String(spec.beforeDeploy?.timeoutSeconds ?? RULES.beforeDeployTimeoutDefault));
+  const [beforeImage, setBeforeImage] = useState(spec.beforeDeploy?.image ?? '');
   const [versioning, setVersioning] = useState(spec.versioning ?? false);
   const [strategy, setStrategy] = useState<Strategy>(spec.strategy ?? 'rolling');
   const hc = spec.healthCheck;
@@ -178,8 +192,16 @@ export function ResourceForm({ kind, existing, onDone, onReload, initialApp, ini
   const [jobImage, setJobImage] = useState(jspec.image ?? '');
   const [jobTimeout, setJobTimeout] = useState(String(jspec.timeoutSeconds ?? RULES.jobTimeoutDefault));
   const [overlap, setOverlap] = useState<Overlap>(jspec.overlap ?? 'forbid');
-  const [sourceKind, setSourceKind] = useState<'database' | 'cache' | 'volume'>(bspec.source?.cache ? 'cache' : bspec.source?.volume ? 'volume' : (initialSource?.kind ?? 'database'));
+  const [sourceKind, setSourceKind] = useState<SourceKind>(bspec.source?.controlPlane ? 'controlPlane' : bspec.source?.cache ? 'cache' : bspec.source?.volume ? 'volume' : (initialSource?.kind ?? 'database'));
   const [sourceName, setSourceName] = useState(bspec.source?.database ?? bspec.source?.cache ?? bspec.source?.volume ?? initialSource?.name ?? '');
+  const [encryption, setEncryption] = useState(bspec.encryptionSecret ?? '');
+  // Where a bucket lives (CON-93): here, or outside with its own address and keys.
+  const outsideSpec = (existing?.spec as BucketSpec | undefined)?.external;
+  const [lives, setLives] = useState<'here' | 'outside'>(outsideSpec ? 'outside' : 'here');
+  const [extEndpoint, setExtEndpoint] = useState(outsideSpec?.endpoint ?? '');
+  const [extRegion, setExtRegion] = useState(outsideSpec?.region ?? '');
+  const [extBucket, setExtBucket] = useState(outsideSpec?.bucket ?? '');
+  const [extCreds, setExtCreds] = useState(outsideSpec?.credentialsSecret ?? '');
   const [destKind, setDestKind] = useState<'bucket' | 's3'>(bspec.destination?.s3 ? 's3' : 'bucket');
   const [destBucket, setDestBucket] = useState(bspec.destination?.bucket ?? '');
   const [s3Endpoint, setS3Endpoint] = useState(bspec.destination?.s3?.endpoint ?? '');
@@ -332,6 +354,9 @@ export function ResourceForm({ kind, existing, onDone, onReload, initialApp, ini
         if (e) s.env = e;
         const se = fromRows(secretEnv);
         if (se) s.secretEnv = se;
+        const before = beforeCommand.split('\n').map((c) => c.trim()).filter(Boolean);
+        if (before.length) s.beforeDeploy = { command: before, timeoutSeconds: Number(beforeTimeout) || 0, ...(beforeImage.trim() ? { image: beforeImage.trim() } : {}) };
+        if (imageCreds && (deployFrom === 'image' || s.beforeDeploy?.image)) s.imageCredentialsSecret = imageCreds;
         s.strategy = strategy;
         s.replicas = Number(replicas) || 0;
         if (mounts.length) s.volumes = mountsOf(mounts);
@@ -363,15 +388,19 @@ export function ResourceForm({ kind, existing, onDone, onReload, initialApp, ini
         const se = fromRows(secretEnv);
         if (se) f.secretEnv = se;
         if (triggers.length) f.triggers = triggersOf(triggers);
+        if (imageCreds) f.imageCredentialsSecret = imageCreds;
         if (network) f.network = network;
         if (network && subnet) f.subnet = subnet;
         if (grants.length) f.bucketAccess = grantsOf(grants);
         return f as unknown as Record<string, unknown>;
       }
       case 'cache':
-        return placed({ engine: RULES.cacheEngine, version: RULES.cacheVersion, maxMemoryMiB: Number(maxMemory) || 0 });
+        return placed({ engine: RULES.cacheEngine, version: RULES.cacheVersion, maxMemoryMiB: Number(maxMemory) || 0,
+          // A cache made before modes has none: saving another change doesn't add one.
+          ...(cacheMode === 'cache' && existing && !(existing.spec as CacheSpec).mode ? {} : { mode: cacheMode }) });
       case 'bucket':
-        return { versioning };
+        return lives === 'here' ? { versioning }
+          : { external: { endpoint: extEndpoint.trim(), ...(extRegion.trim() ? { region: extRegion.trim() } : {}), bucket: extBucket.trim(), credentialsSecret: extCreds } };
       case 'secret':
         return valueFrom === 'store' ? { source: { store: srcStore, key: srcKey.trim(), ...(srcField.trim() ? { field: srcField.trim() } : {}) } } : { value };
       case 'dashboard':
@@ -386,6 +415,7 @@ export function ResourceForm({ kind, existing, onDone, onReload, initialApp, ini
         if (runWith === 'app') j.app = jobApp;
         else {
           j.image = jobImage.trim();
+          if (imageCreds) j.imageCredentialsSecret = imageCreds;
           if (network) j.network = network;
           if (network && subnet) j.subnet = subnet;
         }
@@ -401,12 +431,13 @@ export function ResourceForm({ kind, existing, onDone, onReload, initialApp, ini
       }
       case 'backup': {
         const b: BackupSpec = {
-          source: { [sourceKind]: sourceName },
+          source: sourceKind === 'controlPlane' ? { controlPlane: true } : { [sourceKind]: sourceName },
           destination: destKind === 'bucket' ? { bucket: destBucket }
             : { s3: { endpoint: s3Endpoint.trim(), ...(s3Region.trim() ? { region: s3Region.trim() } : {}), bucket: s3Bucket.trim(), credentialsSecret: s3Creds } },
           prefix: prefix.trim(), schedule: schedule.trim(), keep: Number(keep) || 0, keepDays: Number(keepDays) || 0, timeoutSeconds: Number(backupTimeout) || 0,
         };
         if (timeZone.trim()) b.timeZone = timeZone.trim();
+        if (encryption) b.encryptionSecret = encryption;
         return b as unknown as Record<string, unknown>;
       }
       case 'queue':
@@ -446,7 +477,7 @@ export function ResourceForm({ kind, existing, onDone, onReload, initialApp, ini
     const found = { ...e, ...(kind === 'network' && !editing ? validateNetwork(buildSpec() as unknown as NetworkSpec, networks.map((n) => (n.spec as NetworkSpec).cidr)) : validateSpec(kind, specOf())) };
     if (kind === 'backup') {
       // An empty picker reads better as "choose one" than as the API's exactly-one rule.
-      if (!sourceName) found['spec.source'] = `Choose a ${sourceKind}.`;
+      if (!sourceName && sourceKind !== 'controlPlane') found['spec.source'] = `Choose a ${sourceKind}.`;
       if (destKind === 'bucket' && !destBucket) {
         delete found['spec.destination'];
         found['spec.destination.bucket'] = 'Choose a bucket.';
@@ -540,6 +571,19 @@ export function ResourceForm({ kind, existing, onDone, onReload, initialApp, ini
     </Field>
   );
 
+  // An app's, job's or function's private image (CON-90).
+  const imageCredsField = (
+    <Field id="f-image-creds" label="Image credentials (private images)" error={err('spec.imageCredentialsSecret')}
+      hint={'A secret holding {"username": "…", "password": "…"}, or {"accessKey": "…", "secretKey": "…"} for Amazon ECR.'}>
+      <Select id="f-image-creds" value={imageCreds} onChange={(e) => setImageCreds(e.target.value)}>
+        <option value="">None (public image)</option>
+        {secretNames.map((n) => (
+          <option key={n} value={n}>{n}</option>
+        ))}
+      </Select>
+    </Field>
+  );
+
   return (
     <Form onSubmit={submit} noValidate>
       {formError && (
@@ -573,10 +617,13 @@ export function ResourceForm({ kind, existing, onDone, onReload, initialApp, ini
               title="A Git repository" description="Built here with the repository's Dockerfile. Redeploy builds the latest commit." />
           </Fieldset>
           {deployFrom === 'image' ? (
-            <Field id="f-image" label="Image" hint="Any registry image, for example nginx:1.27-alpine or ghcr.io/acme/api:1.4." error={err('spec.image')}>
-              <Input id="f-image" mono value={image} onChange={(e) => setImage(e.target.value)} onBlur={onBlur} spellCheck={false}
-                aria-invalid={Boolean(err('spec.image'))} aria-describedby={describedBy('f-image', err('spec.image'), true)} />
-            </Field>
+            <>
+              <Field id="f-image" label="Image" hint="Any registry image, for example nginx:1.27-alpine or ghcr.io/acme/api:1.4." error={err('spec.image')}>
+                <Input id="f-image" mono value={image} onChange={(e) => setImage(e.target.value)} onBlur={onBlur} spellCheck={false}
+                  aria-invalid={Boolean(err('spec.image'))} aria-describedby={describedBy('f-image', err('spec.image'), true)} />
+              </Field>
+              {imageCredsField}
+            </>
           ) : (
             <>
               <FormRow>
@@ -655,7 +702,7 @@ export function ResourceForm({ kind, existing, onDone, onReload, initialApp, ini
             <Checkbox label="Publish the port on this machine" checked={publish} onChange={(e) => setPublish(e.target.checked)} />
           )}
           <KeyValueEditor idPrefix="f-env" label="Environment variables" rows={env} onChange={setEnv} errors={errors} errorField={(k) => `spec.env.${k}`}
-            addLabel="Add variable" emptyHint="Plain values the app receives at start." />
+            addLabel="Add variable" emptyHint="Plain values the app receives at start. $(NAME) is filled with the secret variable NAME." />
           <KeyValueEditor idPrefix="f-senv" label="Secret environment variables" rows={secretEnv} onChange={setSecretEnv} options={secretNames} errors={errors}
             errorField={(k) => `spec.secretEnv.${k}`} addLabel="Add secret variable"
             emptyHint={secretNames.length ? 'Values taken from secrets; the console never sees them.' : 'Create a secret first to use it here.'} />
@@ -663,6 +710,23 @@ export function ResourceForm({ kind, existing, onDone, onReload, initialApp, ini
             <Textarea id="f-command" mono rows={3} value={command} onChange={(e) => setCommand(e.target.value)} spellCheck={false} />
           </Field>
           <Fieldset legend="Deploys">
+            <Field id="f-before" label="Run before each deploy" error={err('spec.beforeDeploy.command')}
+              hint="Optional, like a database migration. One argument per line. It runs once in the new image; if it fails, the old revision keeps serving. It must be safe to run twice.">
+              <Textarea id="f-before" mono rows={3} value={beforeCommand} onChange={(e) => setBeforeCommand(e.target.value)} onBlur={onBlur} spellCheck={false} />
+            </Field>
+            {beforeCommand.trim() && (
+              <>
+                <FormRow>
+                  <Field id="f-before-timeout" label="Stop it after (s)" hint={`${RULES.beforeDeployTimeoutMin}–${RULES.beforeDeployTimeoutMax}. The deploy fails then.`} error={err('spec.beforeDeploy.timeoutSeconds')}>
+                    <Input id="f-before-timeout" inputMode="numeric" value={beforeTimeout} onChange={(e) => setBeforeTimeout(e.target.value)} onBlur={onBlur} />
+                  </Field>
+                  <Field id="f-before-image" label="Run it in" hint="Empty: the new revision's image." error={err('spec.beforeDeploy.image')}>
+                    <Input id="f-before-image" mono value={beforeImage} onChange={(e) => setBeforeImage(e.target.value)} onBlur={onBlur} spellCheck={false} />
+                  </Field>
+                </FormRow>
+                {deployFrom === 'git' && beforeImage.trim() && imageCredsField}
+              </>
+            )}
             <Field id="f-strategy" label="Deploy strategy" error={err('spec.strategy')}
               hint={publish ? 'Published apps always recreate: the old revision stops before the new one starts.' : 'Rolling starts the new revision and moves traffic only once it is healthy.'}>
               <Select id="f-strategy" value={strategy} onChange={(e) => setStrategy(e.target.value as Strategy)}>
@@ -717,7 +781,7 @@ export function ResourceForm({ kind, existing, onDone, onReload, initialApp, ini
           </Fieldset>
           <PlacementFields networks={networks} network={network} subnet={subnet} errors={errors} onChange={(n, sub) => { setNetwork(n); setSubnet(sub); }} />
           <MountEditor rows={mounts} onChange={setMounts} volumes={fsVolumes} errors={errors} />
-          <BucketAccessEditor rows={grants} onChange={setGrants} buckets={bucketNames} errors={errors} />
+          <BucketAccessEditor rows={grants} onChange={setGrants} buckets={bucketNames} outside={outsideNames} errors={errors} />
         </>
       )}
 
@@ -762,6 +826,7 @@ export function ResourceForm({ kind, existing, onDone, onReload, initialApp, ini
             hint={`Started once per event. The event is in ${RULES.eventPath}; ENCLAVE_EVENT_FILE names it.`}>
             <Input id="f-fn-image" mono value={fnImage} onChange={(e) => setFnImage(e.target.value)} onBlur={onBlur} placeholder="ghcr.io/acme/thumbs:1.0" spellCheck={false} />
           </Field>
+          {imageCredsField}
           <Field id="f-command" label="Command" hint="Optional. One argument per line; replaces the image's command.">
             <Textarea id="f-command" mono rows={3} value={command} onChange={(e) => setCommand(e.target.value)} spellCheck={false} />
           </Field>
@@ -778,12 +843,12 @@ export function ResourceForm({ kind, existing, onDone, onReload, initialApp, ini
             </Field>
           </FormRow>
           <KeyValueEditor idPrefix="f-env" label="Environment variables" rows={env} onChange={setEnv} errors={errors} errorField={(k) => `spec.env.${k}`}
-            addLabel="Add variable" emptyHint="Plain values each run receives. Names starting with ENCLAVE_ are set by EnclaveStack." />
+            addLabel="Add variable" emptyHint="Plain values each run receives. $(NAME) is filled with the secret variable NAME. Names starting with ENCLAVE_ are set by EnclaveStack." />
           <KeyValueEditor idPrefix="f-senv" label="Secret environment variables" rows={secretEnv} onChange={setSecretEnv} options={secretNames} errors={errors}
             errorField={(k) => `spec.secretEnv.${k}`} addLabel="Add secret variable"
             emptyHint={secretNames.length ? 'Values taken from secrets; the console never sees them.' : 'Create a secret first to use it here.'} />
           <PlacementFields networks={networks} network={network} subnet={subnet} errors={errors} onChange={(n, sub) => { setNetwork(n); setSubnet(sub); }} />
-          <BucketAccessEditor rows={grants} onChange={setGrants} buckets={bucketNames} errors={errors} />
+          <BucketAccessEditor rows={grants} onChange={setGrants} buckets={bucketNames} outside={outsideNames} errors={errors} />
         </>
       )}
       {DATA_KINDS.includes(kind) && data.render({ live, editing, errors, onBlur })}
@@ -793,14 +858,57 @@ export function ResourceForm({ kind, existing, onDone, onReload, initialApp, ini
       {kind === 'cache' && <PlacementFields networks={networks} network={network} subnet={subnet} errors={errors} onChange={(n, sub) => { setNetwork(n); setSubnet(sub); }} />}
 
       {kind === 'cache' && (
-        <Field id="f-maxmem" label="Max memory (MiB)" hint={`${RULES.cacheMemoryMin}–${RULES.cacheMemoryMax}. Least recently used keys are evicted beyond it.`} error={err('spec.maxMemoryMiB')}>
+        <Field id="f-cache-mode" label="When memory is full" error={err('spec.mode')}
+          hint={cacheMode === 'durable' ? 'Nothing is lost: writes fail with an OOM error until there is room. For queues, sessions and locks.' : 'Fine for data the app can make again. Queues, sessions and locks need the other choice.'}>
+          <Select id="f-cache-mode" value={cacheMode} onChange={(e) => setCacheMode(e.target.value as CacheMode)}>
+            <option value="cache">Evict the least recently used keys (cache)</option>
+            <option value="durable">Refuse writes, evict nothing (durable)</option>
+          </Select>
+        </Field>
+      )}
+      {kind === 'cache' && (
+        <Field id="f-maxmem" label="Max memory (MiB)" hint={`${RULES.cacheMemoryMin}–${RULES.cacheMemoryMax}.`} error={err('spec.maxMemoryMiB')}>
           <Input id="f-maxmem" inputMode="numeric" value={maxMemory} onChange={(e) => setMaxMemory(e.target.value)} onBlur={onBlur}
             aria-invalid={Boolean(err('spec.maxMemoryMiB'))} aria-describedby={describedBy('f-maxmem', err('spec.maxMemoryMiB'), true)} />
         </Field>
       )}
 
       {kind === 'bucket' && (
-        <Checkbox label="Keep previous versions of objects (versioning)" checked={versioning} onChange={(e) => setVersioning(e.target.checked)} />
+        <>
+          <Field id="f-lives" label="Where it lives" hint={editing ? "Where a bucket lives can't change. Create a new bucket instead."
+            : lives === 'here' ? 'EnclaveStack creates it on this machine.' : 'EnclaveStack uses a bucket you already have, and never creates, changes or deletes it.'}>
+            <Select id="f-lives" value={lives} onChange={(e) => setLives(e.target.value as 'here' | 'outside')} disabled={editing}>
+              <option value="here">In EnclaveStack</option>
+              <option value="outside">Outside: AWS S3 or another S3 service</option>
+            </Select>
+          </Field>
+          {lives === 'here' ? (
+            <Checkbox label="Keep previous versions of objects (versioning)" checked={versioning} onChange={(e) => setVersioning(e.target.checked)} />
+          ) : (
+            <>
+              <Field id="f-ext-endpoint" label="Endpoint" error={err('spec.external.endpoint')} hint="The address of the S3 service, with the bucket's region for AWS.">
+                <Input id="f-ext-endpoint" mono value={extEndpoint} onChange={(e) => setExtEndpoint(e.target.value)} onBlur={onBlur} spellCheck={false} readOnly={editing}
+                  placeholder="https://s3.eu-central-1.amazonaws.com" aria-invalid={Boolean(err('spec.external.endpoint'))} />
+              </Field>
+              <FormRow>
+                <Field id="f-ext-bucket" label="Bucket there" error={err('spec.external.bucket')} hint="The bucket's name at that service.">
+                  <Input id="f-ext-bucket" mono value={extBucket} onChange={(e) => setExtBucket(e.target.value)} onBlur={onBlur} spellCheck={false} readOnly={editing} placeholder="acme-media" />
+                </Field>
+                <Field id="f-ext-region" label="Region" hint="Not needed for an AWS address with one in it.">
+                  <Input id="f-ext-region" mono value={extRegion} onChange={(e) => setExtRegion(e.target.value)} spellCheck={false} readOnly={editing} placeholder="eu-central-1" />
+                </Field>
+              </FormRow>
+              <Field id="f-ext-creds" label="Credentials secret" error={err('spec.external.credentialsSecret')} hint={'A secret whose value is {"accessKey": "…", "secretKey": "…"}.'}>
+                <Select id="f-ext-creds" value={extCreds} onChange={(e) => setExtCreds(e.target.value)} aria-invalid={Boolean(err('spec.external.credentialsSecret'))}>
+                  <option value="">{secretNames.length ? 'Choose a secret…' : 'Create a secret first'}</option>
+                  {secretNames.map((n) => (
+                    <option key={n} value={n}>{n}</option>
+                  ))}
+                </Select>
+              </Field>
+            </>
+          )}
+        </>
       )}
 
       {kind === 'job' && (
@@ -836,6 +944,7 @@ export function ResourceForm({ kind, existing, onDone, onReload, initialApp, ini
               </Field>
             )}
           </FormRow>
+          {runWith === 'image' && imageCredsField}
           <Field id="f-command" label="Command" hint={runWith === 'app' ? "One argument per line. Empty: the app's command." : "One argument per line. Empty: the image's command."}>
             <Textarea id="f-command" mono rows={3} value={command} onChange={(e) => setCommand(e.target.value)} spellCheck={false} />
           </Field>
@@ -854,7 +963,7 @@ export function ResourceForm({ kind, existing, onDone, onReload, initialApp, ini
             </Field>
           </FormRow>
           <KeyValueEditor idPrefix="f-env" label="Environment variables" rows={env} onChange={setEnv} errors={errors} errorField={(k) => `spec.env.${k}`}
-            addLabel="Add variable" emptyHint={runWith === 'app' ? "The app's variables apply; these override them." : 'Plain values the run receives.'} />
+            addLabel="Add variable" emptyHint={runWith === 'app' ? "The app's variables apply; these override them." : 'Plain values the run receives. $(NAME) is filled with the secret variable NAME.'} />
           <PlacementFields networks={networks} network={runWith === 'app' ? '' : network} subnet={subnet} errors={errors}
             disabledReason={runWith === 'app' ? "A job that runs with an app's image runs in that app's network." : undefined}
             onChange={(n, sub) => { setNetwork(n); setSubnet(sub); }} />
@@ -864,7 +973,7 @@ export function ResourceForm({ kind, existing, onDone, onReload, initialApp, ini
           <MountEditor rows={mounts} onChange={setMounts} volumes={fsVolumes} errors={errors} />
           {runWith === 'app'
             ? <Fieldset legend="Bucket access"><FieldHint>A job that runs as an app uses the app's bucket access and keys.</FieldHint></Fieldset>
-            : <BucketAccessEditor rows={grants} onChange={setGrants} buckets={bucketNames} errors={errors} />}
+            : <BucketAccessEditor rows={grants} onChange={setGrants} buckets={bucketNames} outside={outsideNames} errors={errors} />}
         </>
       )}
 
@@ -872,13 +981,14 @@ export function ResourceForm({ kind, existing, onDone, onReload, initialApp, ini
         <>
           <FormRow>
             <Field id="f-source-kind" label="Back up" hint={editing ? "The source can't change. Create a new backup instead." : undefined}>
-              <Select id="f-source-kind" value={sourceKind} onChange={(e) => { setSourceKind(e.target.value as 'database' | 'cache' | 'volume'); setSourceName(''); }} disabled={editing}>
+              <Select id="f-source-kind" value={sourceKind} onChange={(e) => { setSourceKind(e.target.value as SourceKind); setSourceName(''); }} disabled={editing}>
                 <option value="database">A database</option>
                 <option value="cache">A cache</option>
                 <option value="volume">A volume's files</option>
+                {(machineAdmin || sourceKind === 'controlPlane') && <option value="controlPlane">EnclaveStack itself</option>}
               </Select>
             </Field>
-            <Field id="f-source" label={sourceKind === 'database' ? 'Database' : sourceKind === 'cache' ? 'Cache' : 'Volume'} error={err('spec.source') ?? err('spec.source.volume')}
+            {sourceKind !== 'controlPlane' && <Field id="f-source" label={sourceKind === 'database' ? 'Database' : sourceKind === 'cache' ? 'Cache' : 'Volume'} error={err('spec.source') ?? err('spec.source.volume')}
               hint={sourceKind === 'volume' ? 'A filesystem volume: its files are stored as a .tar.gz. Back up disks with snapshots.' : 'What to back up.'}>
               <Select id="f-source" value={sourceName} onChange={(e) => setSourceName(e.target.value)} disabled={editing} aria-invalid={Boolean(err('spec.source'))}>
                 <option value="">Choose a {sourceKind}…</option>
@@ -886,8 +996,21 @@ export function ResourceForm({ kind, existing, onDone, onReload, initialApp, ini
                   <option key={n} value={n}>{n}</option>
                 ))}
               </Select>
-            </Field>
+            </Field>}
           </FormRow>
+          {sourceKind === 'controlPlane' && (
+            <FieldHint>Every setting, project and secret of this machine, to bring it back on a new one. Databases, buckets and volumes need backups of their own.
+              Store it outside this machine.</FieldHint>
+          )}
+          <Field id="f-encryption" label={sourceKind === 'controlPlane' ? 'Passphrase secret' : 'Encrypt with (optional)'} error={err('spec.encryptionSecret')}
+            hint={`A secret holding a passphrase of ${RULES.backupPassphraseMin} characters or more. Keep a copy of the passphrase elsewhere: without it the backups can't be opened.`}>
+            <Select id="f-encryption" value={encryption} onChange={(e) => setEncryption(e.target.value)} aria-invalid={Boolean(err('spec.encryptionSecret'))}>
+              <option value="">{sourceKind === 'controlPlane' ? (secretNames.length ? 'Choose a secret…' : 'Create a secret first') : "Don't encrypt"}</option>
+              {secretNames.map((n) => (
+                <option key={n} value={n}>{n}</option>
+              ))}
+            </Select>
+          </Field>
           <Fieldset legend="Where backups are stored">
             <Field id="f-dest-kind" label="Destination" error={err('spec.destination')}
               hint={destKind === 'bucket' ? 'A bucket on this machine. For protection against losing the machine, use external S3.' : 'Any S3-compatible service: AWS S3, Backblaze B2, Cloudflare R2, Wasabi.'}>
@@ -931,7 +1054,7 @@ export function ResourceForm({ kind, existing, onDone, onReload, initialApp, ini
                 </Field>
               </>
             )}
-            <Field id="f-prefix" label="Key prefix" error={err('spec.prefix')} hint={`Backups are stored as ${prefix || '…'}/${sourceName || '<source>'}/<time>-<run>.${sourceKind === 'database' ? 'pgdump' : 'rdb'}`}>
+            <Field id="f-prefix" label="Key prefix" error={err('spec.prefix')} hint={`Backups are stored as ${prefix || '…'}/${sourceKind === 'controlPlane' ? RULES.controlPlaneSource : sourceName || '<source>'}/<time>-<run>.${SOURCE_EXT[sourceKind]}${encryption ? '.age' : ''}`}>
               <Input id="f-prefix" mono value={prefix} onChange={(e) => setPrefix(e.target.value)} onBlur={onBlur} spellCheck={false} />
             </Field>
           </Fieldset>

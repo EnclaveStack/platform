@@ -6,9 +6,9 @@
 | Document ID | L3-006-security-architecture-v1 |
 | Layer | L3 — Architecture |
 | Status | Draft |
-| Version | v15 |
+| Version | v16 |
 | Created | 2026-10-20 |
-| Last Updated | 2026-10-24 |
+| Last Updated | 2026-12-25 |
 | Owner | Soupler |
 | Reviewers | Soupler |
 | Copyright | © 2026 Soupler |
@@ -198,6 +198,27 @@ The point of this feature is to let the internet in, so every control below star
 | Custom connectors | A custom image is arbitrary code | Only editors and owners create tunnels, as apps (the same trust as running an app). The container gets no capabilities, `no-new-privileges`, a read-only root and no user network: it reaches only the internet and its own listener, so it can't reach other apps, the gate listener or the control plane. The gate still stands between it and the app |
 | Quick links | A random URL guessed or shared | Gated like a domain (`signin` by default); the URL changes on every restart; the console calls it temporary |
 
+## 15 · Portable environments (`L2-017`, ADR-061 – ADR-063)
+
+| Threat | Control |
+|---|---|
+| Registry credentials leak through the API, events or logs | Only the secret's name is in specs and outputs. Pull errors carry the registry's message, never the sign-in. Another machine gets them over mutual TLS and keeps nothing |
+| AWS keys are sent to a server that isn't AWS | They are used only when the image's host is an ECR host, and only to call `api.ecr.<region>.amazonaws.com` over HTTPS. Any other image with AWS keys is refused before a request is made |
+| A username and password go to a registry their owner didn't mean | They go to the image's registry. Whoever can set the image can also read the secret through `secretEnv`, so this gives nothing new |
+| Another project runs a private image that is already on the machine | Accepted: a cached image is used without signing in, as in Docker. On a shared server, give each team its own machine when images are confidential |
+| A pull request changes the parent's database | Previews never run the before-deploy command (BFD-06) |
+| A control-plane backup gives away every project's secrets | It is encrypted before it leaves the machine. Only the machine's admins can make, read or run one, or reveal or change its passphrase, and no other resource can name that secret, so an editor can't read it through an app |
+| Real personal data ends up in a test environment | `leaveOut` and `mask` are applied on the source's machine, in a scratch database, before anything is sent. A table or column that doesn't exist stops the copy, so a typing mistake can't send data unmasked. This covers PostgreSQL; other databases, caches, volumes and buckets are copied as they are, and the guide says so |
+| A copy destroys the real data | A project marked live refuses every import. An import also needs the resource's name typed as `confirm`, a paused project, and a complete stream with the right checksum; the data from before is kept and can be brought back |
+| Somebody reads data through an export | Export needs the editor role, as a backup does, and is written to the resource's events. The files in `copies` are readable by the server's user only. They aren't encrypted: full-disk encryption covers them, as it does the databases |
+| A secret ends up in the app file, which is in Git | The file names secrets and is refused if it holds a value. Values come from a prompt, a separate file or another environment, and are never printed |
+| A test environment takes over the product's address | A DNS record written by another environment is left alone unless this project is the live one |
+| The passphrase is weak or reaches a log | At least 12 characters, stretched with scrypt by `age`. The CLI takes it from the environment, a private file or a prompt, never a flag. It is in no message, event or output |
+| An old control plane comes back after a restore | The restore raises the epoch, so agents refuse it (ADR-057). On a single machine there is no agent to refuse it: don't run both |
+| Someone deletes an outside bucket's data through EnclaveStack | Deleting the bucket resource touches nothing outside. Deleting objects one by one needs the editor role, and keys that allow it |
+| An app gets more of an outside bucket than its grant says | A level EnclaveStack can't enforce is refused. The keys in the secret decide: limit them where the bucket lives |
+| A before-deploy container is used to escape | It has the app's own limits: never privileged, no host network, no host mounts, the app's firewall rules |
+
 ## Version history
 
 | Version | Date | Author | Summary of changes |
@@ -217,3 +238,4 @@ The point of this feature is to let the internet in, so every control below star
 | v13 | 2026-10-24 | Soupler | §12 transcoder renditions and notifications: the script, output keys from tags, webhooks, the message (ADR-050) |
 | v14 | 2026-10-24 | Soupler | §13 bucket objects: access, keys, size, downloads, logs (L2-013) |
 | v15 | 2026-10-24 | Soupler | §14 public access: home exposure, isolation per tunnel, the gate (sessions, sign-in, headers, failing closed, its listener), connectors, credentials, Cloudflare's view, edge machines, the edge join, PROXY protocol, quick links (L2-014) |
+| v16 | 2026-12-25 | Soupler | §15: registry credentials, before-deploy, control-plane backups, outside buckets, copies between environments and the live mark (`L2-017`) |

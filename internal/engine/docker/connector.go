@@ -93,6 +93,11 @@ func (d *Driver) EnsureConnector(ctx context.Context, c engine.Connector) (engin
 	if err := d.ensureImage(ctx, c.Image, false); err != nil {
 		return engine.ConnectorState{}, err
 	}
+	for _, p := range c.Publish {
+		if d.takenPort(ctx, p.HostIP, p.Host) != 0 {
+			return engine.ConnectorState{}, fmt.Errorf("port %d is already in use on this machine: free it, and it starts by itself", p.Host)
+		}
+	}
 	if err := d.createConnector(ctx, c); err != nil {
 		return engine.ConnectorState{}, err
 	}
@@ -263,15 +268,15 @@ func (d *Driver) ConnectorFetch(ctx context.Context, c engine.Connector, port in
 	return []byte(res.Output), nil
 }
 
-// GateBindAddress implements engine.Driver. Docker Desktop forwards host.docker.internal to the Mac's
-// loopback, so loopback is enough; on Linux the containers reach the host at the default bridge's gateway,
+// GateBindAddress implements engine.Driver. Docker in a VM forwards host.docker.internal to this computer's
+// loopback (inVM), so loopback is enough; on Linux the containers reach the host at the default bridge's gateway,
 // which nothing outside the machine can reach (ADR-053).
 func (d *Driver) GateBindAddress(ctx context.Context) (string, error) {
 	info, err := d.cli.Info(ctx)
 	if err != nil {
 		return "", d.classify(fmt.Errorf("read the engine's facts: %w", err))
 	}
-	if strings.Contains(info.OperatingSystem, "Docker Desktop") {
+	if inVM(info.OperatingSystem) {
 		return "127.0.0.1", nil
 	}
 	n, err := d.cli.NetworkInspect(ctx, "bridge", network.InspectOptions{})

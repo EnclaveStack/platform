@@ -6,9 +6,9 @@
 | Document ID | L3-002-console-api-contract-v1 |
 | Layer | L3 — Architecture |
 | Status | Draft |
-| Version | v28 |
+| Version | v30 |
 | Created | 2026-10-20 |
-| Last Updated | 2026-10-26 |
+| Last Updated | 2026-12-26 |
 | Owner | Soupler |
 | Reviewers | Soupler |
 | Copyright | © 2026 Soupler |
@@ -149,7 +149,7 @@ Defined once in `pkg/api/validation.go` and exported to the console's generated 
 | `app.spec.port` | 1–65535 |
 | `app.spec.command` | ≤ 32 items, each ≤ 1024 chars |
 | `app.spec.env` keys | `^[A-Za-z_][A-Za-z0-9_]{0,127}$`; ≤ 100 entries; values ≤ 4096 chars |
-| `app.spec.secretEnv` | Keys as env; values are names of existing secrets; a key may not appear in both maps |
+| `app.spec.secretEnv` | Keys as env; values are names of existing secrets; a key may not appear in both maps. A value in `env` can hold one: `$(KEY)` (§19.9) |
 | `app.spec.memoryMiB` | 64–16384, default 256 |
 | `app.spec.publish` | `true` requires `port` |
 | `app.spec.healthCheck`, `app.spec.strategy` | As §6.5 (shipped in v0.3 phase 1) |
@@ -1498,6 +1498,260 @@ type NotifiableEvent = 'ready' | 'redeployed' | 'failed' | 'built' | 'build_fail
 | `STANDBY_EXISTS` | 409 | adding a second standby |
 | `CONTROL_PLANE_REPLACED` | 503 | this control plane was fenced by a promoted standby |
 
+## 19 · Portable environments (`L2-017`)
+
+All three phases, as built.
+
+### 19.1 Durable caches (RED, ADR-061)
+
+`CacheSpec` gains `mode`: `cache` (default) or `durable`. It can be changed; the cache's container is replaced and its volume and host port stay.
+
+| Mode | `maxmemory-policy` | At the memory limit |
+|---|---|---|
+| `cache` | `allkeys-lru` | the least recently used keys are evicted |
+| `durable` | `noeviction` | writes answer `OOM command not allowed when used memory > 'maxmemory'`; reads and deletes work |
+
+Both keep the append-only file, synced every second.
+
+### 19.2 Private images (REG, ADR-062)
+
+`AppSpec`, `JobSpec` and `FunctionSpec` gain `imageCredentialsSecret`, the name of a secret in the same project. Its value is JSON, in one of two shapes:
+
+| Value | For | Sent to |
+|---|---|---|
+| `{"username": "…", "password": "…"}` | any registry | the image's registry |
+| `{"accessKey": "…", "secretKey": "…"}` | Amazon ECR: images on `<account>.dkr.ecr.<region>.amazonaws.com` (or `.amazonaws.com.cn`) | `api.ecr.<region>.amazonaws.com` only, for a sign-in used for this pull |
+
+Rules:
+
+| Field | Rule | Code |
+|---|---|---|
+| `imageCredentialsSecret` | a resource name | `INVALID_FORMAT` |
+| | an existing secret | `NOT_FOUND` |
+| on a job | not with `app`: the app's are used (REG-04) | `NOT_ALLOWED` |
+| on an app | not with `source`, unless `beforeDeploy.image` is set: a build pulls no private image | `NOT_ALLOWED` |
+
+The secret can't be deleted while something names it. A value of another shape, an AWS key with an image outside ECR, and a refused sign-in fail the resource (or the run) for good, with the secret's name in the message.
+
+The AWS keys need `ecr:GetAuthorizationToken`, `ecr:BatchGetImage` and `ecr:GetDownloadUrlForLayer`.
+
+### 19.3 Before deploy (BFD, ADR-063)
+
+`AppSpec` gains `beforeDeploy`:
+
+| Field | Rule | Code |
+|---|---|---|
+| `command` | required, 1–32 entries of at most 1024 characters | `REQUIRED`, `TOO_LONG` |
+| `timeoutSeconds` | 1–1800, default 600 | `OUT_OF_RANGE` |
+| `image` | optional image reference; default the revision's image | `INVALID_FORMAT` |
+
+`PATCH` with `"beforeDeploy": null` removes it. Events on the app: `before_deploy_started`, `before_deploy_succeeded`, `before_deploy_failed`. A failure puts the app in `failed` with `The before-deploy command exited with code 1. Last output: ….` and, when one serves, ` Revision 4 is still serving.`
+
+### 19.4 Backups of the control plane, and encrypted backups (CPB, ADR-064)
+
+`BackupSpec.source` gains `controlPlane: true`, a fourth choice next to `database`, `cache` and `volume` (exactly one). `BackupSpec` gains `encryptionSecret`, the name of a secret in the project whose value is a passphrase of 12 characters or more.
+
+| Field | Rule | Code |
+|---|---|---|
+| `encryptionSecret` | a resource name | `INVALID_FORMAT` |
+| | an existing secret | `NOT_FOUND` |
+| | required with `source.controlPlane` | `REQUIRED` |
+| | with `source.controlPlane`, a secret that only backups name, as `encryptionSecret`; and later nothing else may name it | `NOT_ALLOWED` |
+
+The rules of who (CPB-03): creating, reading by ID, changing, running, listing the runs of and deleting a control-plane backup, and revealing or changing its passphrase secret, need the **admin** role on the whole machine (`403 FORBIDDEN`). A list of the project's resources still shows both, without values.
+
+| Backup | Object key | Contents |
+|---|---|---|
+| Control plane | `<prefix>/control-plane/<time>-<run>.tar.gz.age` | the standby's archive (ADR-057): `manifest.json`, `enclave.db`, `master.key` |
+| Any other, encrypted | the usual key plus `.age` | the usual dump |
+
+The bytes are one `age` file encrypted with the passphrase (scrypt recipient), so `age -d` opens them without EnclaveStack. The checksum in a run is of the encrypted file.
+
+Restoring an encrypted run of another source works as before: EnclaveStack opens it with the passphrase in `encryptionSecret` at that time. `POST …/actions/restore` on a control-plane backup answers `409 ACTION_NOT_SUPPORTED`: a running control plane can't replace itself. It is restored on a new machine with the CLI:
+
+```
+enclave server restore --data-dir DIR (--file PATH | --s3-endpoint URL --s3-bucket NAME [--s3-region R] [--s3-prefix P] [--s3-key KEY])
+```
+
+- `--s3-key` defaults to the newest control-plane backup under the prefix. The S3 keys come from `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`, the passphrase from `ENCLAVE_BACKUP_PASSPHRASE`, `--passphrase-file` or a prompt; never from a flag.
+- `DIR` must not hold a control plane. Nothing is written before the whole file is opened and its database matches its manifest.
+- It then raises the epoch, so the lost control plane is refused by the agents if it comes back, and marks the runs that were going when the backup was made as failed.
+
+### 19.5 Buckets outside EnclaveStack (EXB, ADR-065)
+
+`BucketSpec` gains `external`, with the fields of a backup's external S3: `endpoint`, `region`, `bucket`, `credentialsSecret`.
+
+| Field | Rule | Code |
+|---|---|---|
+| `external` | set or not is fixed when the bucket is made; so are `endpoint`, `region` and `bucket` | `IMMUTABLE` |
+| `external.credentialsSecret` | an existing secret holding `{"accessKey","secretKey"}`; it can change | `NOT_FOUND` |
+| `versioning` | not with `external`: it is set where the bucket lives | `NOT_ALLOWED` |
+
+Without `region`, an endpoint `https://s3.<region>.amazonaws.com` gives it, and `us-east-1` is the last resort.
+
+What happens: EnclaveStack lists the bucket once to check the address, the name and the keys, and is `ready`. It never creates, configures or deletes anything there; deleting the resource only forgets it. The bucket's name in EnclaveStack may be used in several projects. Outputs: `endpoint`, `internalEndpoint` (the same), `externalBucket`, `credentialsSecret`.
+
+It works as a local bucket does for browsing, uploads and downloads, backups, log exports, transcoders and function triggers. A CDN's origin can't be one (`NOT_ALLOWED`): that needs public reads, which are set where the bucket lives.
+
+**Bucket access** (`bucketAccess`) names it as it names a local one, with two rules, both `NOT_ALLOWED`:
+
+- Every bucket in one list must be local, or all outside with the same endpoint, region and credentials secret: a program has one set of AWS variables.
+- The level must be `readwrite`. EnclaveStack can't narrow keys it didn't make, so it doesn't promise `read`; a key limited where the bucket lives does that.
+
+The program gets `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` from the secret, `AWS_REGION`, and `AWS_ENDPOINT_URL_S3`. `AWS_ENDPOINT_URL`, which is for every AWS service, is set only when the endpoint isn't Amazon's: at Amazon it would send calls for other services to S3.
+
+### 19.6 A project's state (ENV-04, ENV-07, ADR-066)
+
+A project gains a **state** and a **live** mark. `PATCH /api/v1/projects/{name}` takes `state`, `live`, `copiedFrom` and `description`, each optional (project admins). A field left out isn't changed.
+
+| `state` | Programs: app, function, job, transcoder, topic, vm, domain, record | Data services: database, cache, search, email, cdn, loadbalancer, backup | Everything else |
+|---|---|---|---|
+| `running` (default) | on | on | on |
+| `paused` | off | on | on |
+| `stopped` | off | off | on (they hold data or settings and use no memory of their own) |
+
+- A resource that is off has a new phase, **`stopped`**. Its containers are stopped and kept, with their data, addresses and ports. Nothing scheduled starts, functions take no events (queues keep their messages), and a public domain's or record's DNS is no longer checked or repaired.
+- Turning a project on sends each stopped resource through `updating` to `ready`: DNS records are written again, and nothing is pulled or rebuilt. A before-deploy command doesn't run, because there is no new revision.
+- Resources can be made, changed and deleted while the project is off. They take effect when it is turned on.
+- A run that is going isn't cut off. The project answers `settled: false` with `waiting` (resources and runs still changing) until every one has ended.
+- Allowed transitions add: any phase except `deleting` → `stopped`, and `stopped` → `updating`, `provisioning`, `deleting`.
+
+`live: true` says this project holds the real data. The server then refuses to copy data into it (`409 PROJECT_LIVE`). It can't know about other servers: the CLI keeps to one live environment (§19.8).
+
+`GET /api/v1/projects/{name}` adds `state`, `live`, `settled`, `waiting`, `copiedFrom` and `copiedAt` (when `copiedFrom` was last set).
+
+**A DNS name points at the live environment.** EnclaveStack marks each record it writes with the resource that wrote it: in Cloudflare's comment, and at Route 53 in a TXT record beside it (`_enclave-a.www.example.com`; not for `_acme-challenge.` records). When a domain or record finds its name held by a resource of another environment:
+
+| Its project | What happens |
+|---|---|
+| Not live | The record is left alone. The resource is `ready`, with `dnsHeld: true` (record) or `dnsRecord.state: "held"` (public domain), and the event `record_held` |
+| Live | It takes the name over, with the event `record_taken` for a domain |
+
+Marking a running project live checks its domains and records again. Deleting a domain or record never removes one that another environment holds by then. Two projects of one server can each manage the same zone; within a project a zone is still managed once.
+
+Alerts say nothing about a `stopped` resource, and one that was firing is resolved.
+
+### 19.7 Copies of data (ENV-05, ENV-08, ADR-066)
+
+| Route | Role | What it does |
+|---|---|---|
+| `POST /resources/{id}/export` | editor | Streams a copy of a database, cache or filesystem volume. Body: `{leaveOut, mask}`, both optional |
+| `PUT /resources/{id}/import?confirm=NAME&from=LABEL` | editor | Replaces its data with such a stream. `202`, then `updating` until it is checked |
+| `POST /resources/{id}/undo-copy` | editor | Brings back the data from before the last import |
+
+**The stream** (`application/vnd.enclave.copy`) is one JSON line (`format`, `kind`, `engine`, `version`), then the dump in blocks of a 4-byte length and its bytes, a block of length 0, and one JSON line: `sha256`, `size`, `contents` and `changing`. Without the last line it is incomplete, and refused.
+
+**Contents** say what the data is, so two copies can be compared: a name, a count and a hash for each part, whatever the order of the rows.
+
+| Kind | Parts |
+|---|---|
+| PostgreSQL, MySQL, ClickHouse | each table: rows, and a hash of every value; PostgreSQL also each sequence |
+| MongoDB | each collection: documents and MongoDB's own hash |
+| Cache | each database: keys that don't expire. Keys that expire are copied, and not compared |
+| Volume | each file: bytes and SHA-256 |
+
+`contents` is `null` when nobody read the source, as when `enclave db load` sends a dump that another program made. Such an import is not compared: it counts as done when the engine loaded all of it without an error, and the event `copied` says so.
+
+They are read before and after the dump. A part that differs was written to meanwhile, and is named in `changing`.
+
+**An import** needs its project to be `paused` (`409 ACTION_NOT_SUPPORTED`), not `live`, and the same kind and engine in the same or a newer version. Then:
+
+1. The whole stream goes to a file on the machine, and its checksum is checked. A stream cut short changes nothing.
+2. The current data is dumped to a file beside it: the safety copy. One is kept for each resource, until the next import.
+3. The data is emptied and restored, so nothing that is only in the target stays.
+4. Its contents are compared with the stream's, except the parts in `changing`. If anything differs or the restore fails, the safety copy is restored and the resource is `ready` again with the event `copy_failed`; otherwise it is `ready` with `copiedFrom`, `copiedAt` and the event `copied`.
+
+Outputs: `previousDataFrom` is when the data that `undo-copy` brings back was set aside, and is absent when there is nothing to undo. `copyFailed` says why the last copy was refused or taken back. `undo-copy` has the same conditions as an import: a paused project that isn't live. An import goes on after the server restarts.
+
+**Leaving out and masking** (PostgreSQL; `NOT_ALLOWED` elsewhere: the other engines give EnclaveStack no room for a scratch database, or no way to change it safely). `leaveOut` lists tables whose rows aren't copied. `mask` maps `table.column` to:
+
+| Mask | Value |
+|---|---|
+| `null` | NULL |
+| `hash` | a hash of the value with a random salt made for this copy and not kept, cut to the column's length: equal values stay equal within one copy |
+| `email` | such a hash, `@example.invalid` |
+| `text:WORDS` | WORDS |
+
+This happens on the source, in a scratch database next to the real one that is removed afterwards, so unmasked values never leave the source's machine. It needs free disk space for a second copy. A name that doesn't exist fails the export: a typing mistake must not send the data unmasked.
+
+**Buckets** are copied file by file by the CLI through the object routes: after everything else, new and changed files, compared by size and by the store's `etag`, which object lists now have. A copied file carries the tag `enclave-copy-of` with the source's `etag`, so the next copy skips it. Files that are only in the target are listed and kept, and files already copied stay when a later step fails. A file over 5 GiB is refused. Its content type comes from its name; its cache headers aren't copied. Two outside buckets that are the same bucket are skipped.
+
+### 19.8 The app file and the commands (ENV-01 – ENV-08)
+
+`enclave.yaml`, found in the current folder or named with `--file`:
+
+```yaml
+name: acme                     # the project's name, unless an environment has its own
+vars: { tag: "1.4" }           # ${tag} in any value; $${tag} is written as ${tag}
+secrets: [registry, jwt]       # names only; the file never holds a value
+resources:                     # kind/name, with the fields of its spec
+  database/main: { version: "15" }
+  bucket/media: {}
+  app/api:
+    image: ghcr.io/acme/api:${tag}
+    port: 3000
+    secretEnv: { JWT: jwt }
+    bucketAccess: [{ bucket: media, access: readwrite }]
+environments:
+  stage: { server: home }
+  prod:
+    server: cloud
+    vars: { tag: "1.3" }
+    resources:                 # each field replaces the one above; null leaves a field or a resource out
+      app/api: { replicas: 2 }
+copy:
+  database/main: { leaveOut: [audit_log], mask: { users.email: email } }
+```
+
+In `env` and `secretEnv` an environment's variables go over the common ones one by one, and `null` leaves one out (ENV-15). Every other field is replaced whole, lists included.
+
+An environment is a **server** (`enclave login --name home`) and a **project**. Unknown fields are errors, and so is a `value` on a secret or any other field the API never returns. A value that is one variable and nothing else keeps the variable's type: `replicas: ${copies}` is a number.
+
+`${host:kind/name}` in any value is the internal host of another resource of the environment, which has the project's name in it: `${host:database/main}`. It works for apps, databases, caches, search and email services, load balancers and CDNs, and is an error when the resource isn't in this environment.
+
+`first: [app/api]` at the top level names resources that are made or changed, and ready, before the others of their kind. Put the app whose before-deploy step migrates the database there: no other app gets its new version until the migration has succeeded. It is an order for `up` only.
+
+Under `copy`, `skip: true` on a database, cache, volume or bucket makes `enclave copy` leave it alone, unless `--only` names it. A switch ignores `skip`, `leaveOut` and `mask`: it takes everything.
+
+An environment's own `secrets` are needed there besides the common ones, such as live payment keys that a stage must not have.
+
+Two environments can be two projects of one server. Some names belong to a whole server, so they must differ between its projects: hostnames of domains, names of buckets inside EnclaveStack, and network ranges.
+
+| Command | What it does |
+|---|---|
+| `enclave login --name NAME` | Signs in to a server and remembers it under a name. `enclave servers` lists them, `enclave servers rm NAME` forgets one |
+| `enclave up ENV [--set k=v] [--yes] [--dry-run] [--prune] [--secrets FILE] [--secrets-from ENV]` | Shows what would change, asks, then makes it so: kinds that others need come first, and each group is ready before the next. Resources not in the file are listed, and deleted only with `--prune`. It ends when everything in the file is ready, also what an interrupted run left in progress. Missing secrets are asked for, read from `FILE` (`name=value` lines), or copied from another environment |
+| `enclave stop ENV`, `enclave start ENV` | The project's state, until it has settled |
+| `enclave copy FROM TO [--yes] [--only kind/name]` | Pauses TO, copies databases, caches, volumes and buckets, checks each, records it, and puts TO back in its state. If one fails, those already copied are undone |
+| `enclave switch FROM TO [--yes]` | Moves the live environment, below |
+| `enclave envs` | Each environment: server, state, live, last copy |
+
+**The first environment** made with `up` is marked live when every environment in the file can be reached and none is live. `--not-live` leaves that to a later `up`, because data is never loaded into a live project (ENV-16).
+
+**A switch** is refused unless TO is up to date with the file. It then: (1) pauses FROM and waits until it has settled, (2) pauses TO, (3) copies everything, without `leaveOut` or `mask`, and nothing may be `changing`, (4) takes the live mark from FROM and gives it to TO, (5) starts TO and waits until every resource is ready, (6) stops FROM. TO has failed to start when a resource is `failed`, or when everything still waited for has failed 4 attempts: the server's own 8 attempts take minutes, and nobody is served meanwhile. If a step up to 5 fails, TO is paused, FROM gets the mark back and is started: FROM was off all the time, so nothing written there is lost. What TO wrote between its start and the failure stays in TO only. Domains with a zone in EnclaveStack move their DNS in step 5; for the others the command says which names to point where.
+
+If the command itself is killed, neither or one environment is live, and `enclave envs` shows it. Running the same `switch` again finishes it.
+
+### 19.9 Secrets inside variables (ENV-10)
+
+In `env` of an app, job, function or custom tunnel connector, `$(KEY)` stands for the value of the variable `KEY` of the same resource's `secretEnv` (ADR-067). So an address that contains a password needs no secret of its own:
+
+```json
+{ "env": { "DATABASE_URL": "postgres://main:$(DB_PASSWORD)@es-database-main:5432/main" }, "secretEnv": { "DB_PASSWORD": "main-password" } }
+```
+
+It is filled in once, when a container starts; responses, events and the resource's spec show the text. `$(NAME)` stays as it is when `NAME` isn't in `secretEnv`, and `$$(KEY)` is written as `$(KEY)`. A value isn't URL-encoded: generated database passwords are letters and digits. A job that runs as an app fills the app's variables with the job's own secrets where both have the name.
+
+### 19.10 A server that stays on (HOM-01, HOM-02)
+
+| Command | What it does |
+|---|---|
+| `enclave server install [flags]` | Writes a service that runs `enclave server` with the flags given, and starts it: `com.enclavestack.server` for launchd, `enclave-server.service` for systemd (user unit). Folders are made absolute and `DOCKER_HOST` goes along. Refused when the data folder has no control plane, because the first-run setup code is shown on a terminal only. Again: stops the service and replaces it |
+| `enclave server uninstall` | Stops the service and removes it. Data and containers stay |
+| `enclave server --keep-awake` | Runs `caffeinate -i -s -w <pid>` (macOS) or `systemd-inhibit` (Linux) beside the server; both end with it. An error on other systems |
+
+A closed laptop lid still sleeps. The service starts at login, not at power-on; on Linux `loginctl enable-linger` starts it with the computer. Docker has to start by itself too.
+
 ## Version history
 
 | Version | Date | Author | Summary of changes |
@@ -1530,3 +1784,5 @@ type NotifiableEvent = 'ready' | 'redeployed' | 'failed' | 'built' | 'build_fail
 | v26 | 2026-10-24 | Soupler | §16 public access, as built: the tunnel kind, public domains and the gate, edge machines, outputs, gate routes, validation, references, events, engine and agent calls, the edge join (L2-014) |
 | v27 | 2026-10-25 | Soupler | §17 connections: the `connections` category, outputs that skip empty secret parameters, the Supabase entry (L2-015) |
 | v28 | 2026-10-26 | Soupler | §18 v0.10: functions, invoke and topic targets; previews and Git webhooks; the standby and fencing; database TLS, exposed and setup scripts; volume backups; event alerts; five connections; four error codes (L2-016) |
+| v29 | 2026-12-25 | Soupler | §19: portable environments, phase 1: cache `mode`, `imageCredentialsSecret`, `beforeDeploy`; phase 2: control-plane and encrypted backups, buckets outside EnclaveStack; phase 3: a project's state and live mark, names that follow it, copies of data, the app file and its commands (`L2-017`) |
+| v30 | 2026-12-26 | Soupler | §19 as built: one variable per environment, `--not-live`, dumps of a stopped project, the server as a service |

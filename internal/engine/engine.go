@@ -14,6 +14,7 @@ import (
 	"github.com/enclavestack/platform/internal/domain"
 	"github.com/enclavestack/platform/internal/firewall"
 	"github.com/enclavestack/platform/internal/lb"
+	"github.com/enclavestack/platform/internal/registry"
 	"github.com/enclavestack/platform/pkg/api"
 )
 
@@ -136,6 +137,8 @@ type EnsureInput struct {
 	Relay *Relay
 	// TLS is a TLS database's certificate, key and CA (ADR-058); nil without TLS.
 	TLS *TLSFiles
+	// Registry is what a private image is pulled with (ADR-062); nil for a public one.
+	Registry *registry.Credentials
 }
 
 // TLSFiles are a database's server certificate and key, issued by the database CA, and the CA itself.
@@ -329,6 +332,8 @@ type JobRun struct {
 	Mounts     []Mount
 	// Files are written into the container before it starts, by absolute path: a function's event (ADR-055).
 	Files map[string][]byte
+	// Registry is what a private image is pulled with (ADR-062); nil for a public one.
+	Registry *registry.Credentials
 }
 
 // JobResult is how a run ended. Output is the last OutputLimit bytes, stdout and stderr interleaved.
@@ -402,6 +407,15 @@ type Driver interface {
 	Dump(ctx context.Context, in EnsureInput, w io.Writer) (DumpInfo, error)
 	// Restore replaces a database's or cache's data with a dump read from src, starting it as needed.
 	Restore(ctx context.Context, in EnsureInput, src io.Reader) error
+
+	// Contents reads what a running database or cache holds, part by part, so two copies can be compared
+	// (ADR-066). DumpMasked writes a dump of a PostgreSQL database with rules applied, made in a scratch
+	// database on the same server, and returns what that holds. Empty removes everything a database or a
+	// filesystem volume holds, so a restore leaves nothing else there; kinds whose Restore does that already
+	// are left alone.
+	Contents(ctx context.Context, in EnsureInput) ([]api.CopyPart, error)
+	DumpMasked(ctx context.Context, in EnsureInput, rules api.CopyRules, w io.Writer) ([]api.CopyPart, error)
+	Empty(ctx context.Context, in EnsureInput) error
 
 	// EnsureVolume creates a filesystem volume's engine volume if it is missing (ADR-027); Delete removes
 	// it, and Health reports it missing. VolumeUsage reports the bytes its files use.
@@ -603,7 +617,7 @@ var ErrNoCA = errors.New("the internal certificate authority doesn't exist yet")
 // network alias every revision carries — the app's internalHost (ADR-016).
 // In a project other than default the name carries the project (ADR-035).
 func ContainerName(r *domain.Resource) string {
-	return "es-" + string(r.Kind) + "-" + domain.Qualified(r.Project, r.Name)
+	return domain.InternalHost(r.Kind, r.Project, r.Name)
 }
 
 // RevisionName is the container name of one app revision (ADR-016).

@@ -201,7 +201,7 @@ func (d *Driver) ensureNetfilterImage(ctx context.Context) error {
 }
 
 // runningContainersOf lists a resource's running containers: every container of an app (all its
-// revisions and replicas), or the resource's own container.
+// revisions and replicas, and a before-deploy one), or the resource's own container.
 func (d *Driver) runningContainersOf(ctx context.Context, r *domain.Resource) ([]string, error) {
 	if r.Kind != api.KindApp {
 		c, err := d.inspect(ctx, engine.ContainerName(r))
@@ -210,7 +210,7 @@ func (d *Driver) runningContainersOf(ctx context.Context, r *domain.Resource) ([
 		}
 		return []string{engine.ContainerName(r)}, nil
 	}
-	revs, err := d.revisions(ctx, r)
+	revs, err := d.containersOf(ctx, r)
 	if err != nil {
 		return nil, err
 	}

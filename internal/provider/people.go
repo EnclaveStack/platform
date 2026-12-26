@@ -3,6 +3,7 @@ package provider
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
 	"github.com/hashicorp/terraform-plugin-framework/path"
@@ -27,6 +28,7 @@ type projectModel struct {
 	ID          types.String `tfsdk:"id"`
 	Name        types.String `tfsdk:"name"`
 	Description types.String `tfsdk:"description"`
+	State       types.String `tfsdk:"state"`
 }
 
 type projectResource struct{ base }
@@ -49,12 +51,38 @@ func (r *projectResource) Schema(_ context.Context, _ resource.SchemaRequest, re
 			"name": nameAttr("project"),
 			"description": schema.StringAttribute{Optional: true, Computed: true, Default: stringdefault.StaticString(""),
 				Description: "What the project is for (up to 280 characters).", Validators: []validator.String{stringvalidator.LengthAtMost(api.ProjectDescriptionMaxLen)}},
+			"state": schema.StringAttribute{Optional: true, Computed: true,
+				Description: "running, paused (its programs are off) or stopped (its databases too; data is kept). Leave it out to keep what enclave stop, start and switch set.",
+				Validators:  []validator.String{stringvalidator.OneOf(api.ProjectStates...)}, PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()}},
 		},
 	}
 }
 
 func (m *projectModel) fill(p api.Project) {
 	m.ID, m.Name, m.Description = types.StringValue(p.Name), types.StringValue(p.Name), types.StringValue(p.Description)
+	m.State = types.StringValue(p.State)
+}
+
+// change sends an update and waits until everything in the project has followed it.
+func (r *projectResource) change(ctx context.Context, name string, update api.UpdateProject) (api.Project, error) {
+	p, err := r.c.UpdateProject(ctx, name, update)
+	for err == nil && update.State != nil && !p.Settled {
+		select {
+		case <-ctx.Done():
+			return p, ctx.Err()
+		case <-time.After(500 * time.Millisecond):
+		}
+		p, err = r.c.GetProject(ctx, name)
+	}
+	return p, err
+}
+
+// wanted is the state to ask for, or nil when the configuration leaves it out.
+func (m *projectModel) wanted() *string {
+	if m.State.IsNull() || m.State.IsUnknown() {
+		return nil
+	}
+	return m.State.ValueStringPointer()
 }
 
 func (r *projectResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
@@ -67,6 +95,15 @@ func (r *projectResource) Create(ctx context.Context, req resource.CreateRequest
 	if err != nil {
 		resp.Diagnostics.Append(apiDiag("Create project", err))
 		return
+	}
+	if state := plan.wanted(); state != nil && *state != p.State {
+		made := plan
+		made.fill(p) // it exists now, whatever becomes of its state
+		resp.Diagnostics.Append(resp.State.Set(ctx, &made)...)
+		if p, err = r.change(ctx, p.Name, api.UpdateProject{State: state}); err != nil {
+			resp.Diagnostics.Append(apiDiag("Change the project's state", err))
+			return
+		}
 	}
 	plan.fill(p)
 	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
@@ -97,7 +134,11 @@ func (r *projectResource) Update(ctx context.Context, req resource.UpdateRequest
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	p, err := r.c.UpdateProject(ctx, plan.Name.ValueString(), api.UpdateProject{Description: plan.Description.ValueString()})
+	update := api.UpdateProject{Description: plan.Description.ValueStringPointer(), State: plan.wanted()}
+	if update.Description == nil {
+		update.Description = new(string)
+	}
+	p, err := r.change(ctx, plan.Name.ValueString(), update)
 	if err != nil {
 		resp.Diagnostics.Append(apiDiag("Update project", err))
 		return

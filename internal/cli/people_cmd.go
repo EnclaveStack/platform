@@ -91,7 +91,7 @@ func (a *app) projectCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			p, err := c.UpdateProject(cmd.Context(), args[0], api.UpdateProject{Description: newDescription})
+			p, err := c.UpdateProject(cmd.Context(), args[0], api.UpdateProject{Description: &newDescription})
 			if err != nil {
 				return err
 			}

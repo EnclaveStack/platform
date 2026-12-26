@@ -6,9 +6,9 @@
 | Document ID | L5-002-test-strategy-v1 |
 | Layer | L5 — Operations |
 | Status | Draft |
-| Version | v20 |
+| Version | v21 |
 | Created | 2026-10-20 |
-| Last Updated | 2026-10-24 |
+| Last Updated | 2026-12-26 |
 | Owner | Soupler |
 | Reviewers | Soupler |
 | Copyright | © 2026 Soupler |
@@ -172,6 +172,19 @@ CI runs `make engine-qemu` on a Linux runner with `/dev/kvm` (`L4-002`); macOS H
 | CLI, provider, console | `internal/cli`, provider acceptance, `pnpm test` (mock), Playwright | `tunnel`, the domain flags, `machine add --edge`; `enclave_tunnel`, the new `enclave_domain` and `enclave_machine` attributes; the Tunnels section, the Public access fieldset with the gate's confirmation, Add an edge machine | `go test ./internal/cli`, `make provider-acceptance`, `pnpm test`, `make console-e2e` |
 | Live (by hand) | `L5-001` §2h | A real Cloudflare account and a real VPS, from a phone on mobile data | — |
 
+## 12 · Portable environments suites (`L2-017`)
+
+| Suite | Level | What it proves | Command |
+|---|---|---|---|
+| Validation and pure logic | Unit: `pkg/api`, `internal/registry`, `internal/copies`, `internal/buckets`, `internal/backup` | Every rule of `L3-002` §19; an ECR sign-in against a stand-in for its API; the copy stream, cut short and altered; encryption, and a wrong passphrase | `go test ./pkg/api ./internal/registry ./internal/copies ./internal/buckets ./internal/backup` |
+| Control plane on the fake engine | Integration: `internal/reconciler`, `internal/httpapi` | States and the live mark; a refused import into a live project; copy, comparison, undo; DNS names held and taken over; who may touch a control-plane backup | `go test ./internal/reconciler ./internal/httpapi` |
+| Commands across servers | Integration: `internal/cli` with two real servers on the fake engine | `up`, `stop`, `start`, `copy`, `switch`, a failed switch and the way back; one variable per environment; `--not-live`; dumps of a stopped project; the text of the services for launchd and systemd | `go test ./internal/cli` |
+| Real Docker | `internal/engine/docker` (`copies_test.go`, `portable_test.go`, `ports_test.go`) | Copies of PostgreSQL, MySQL, MongoDB, ClickHouse, a cache and a volume, with masking; a durable cache at its limit; a registry with a password; before deploy; taken ports | `make engine-docker` |
+| Built-binary e2e | `tests/e2e/environments_test.go`, `portable_test.go` | A product brought up, copied, switched, failed and switched back; a machine's data deleted and brought back from S3 (MinIO) | `make e2e` |
+| Edge machine | `tests/e2e/edge_test.go` | §11, now in CI's **Machines E2E** as well | `make e2e-machines EDGE=1` |
+| CLI, provider, console | As in §11 | Each field and action on all three surfaces | `make provider-acceptance`, `pnpm test`, `make console-e2e` |
+| Live (by hand) | `L5-001` §2l | The service after a restart, two real machines, AWS S3 and ECR, Route 53 and Cloudflare. **Not done yet** | — |
+
 ## Version history
 
 | Version | Date | Author | Summary of changes |
@@ -196,3 +209,4 @@ CI runs `make engine-qemu` on a Linux runner with `/dev/kvm` (`L4-002`); macOS H
 | v18 | 2026-10-22 | Soupler | §10 v0.8 suites (planned): validation and pure logic, agent protocol, many machines on the fake engine, surfaces, two real engines, two-machine e2e, tunnel performance |
 | v19 | 2026-10-22 | Soupler | §10: the two-machine e2e as built |
 | v20 | 2026-10-24 | Soupler | §11 public access suites: validation, the Cloudflare plug-in against a fake, the gate, the fake engine, real Docker (with the gate-reachability spike), edge machine e2e, surfaces, live checks (L2-014) |
+| v21 | 2026-12-26 | Soupler | §12 portable environments suites (`L2-017`); the edge machine e2e runs in CI |

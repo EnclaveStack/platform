@@ -275,6 +275,10 @@ func (d *Driver) startEdge(ctx context.Context, cfg engine.EdgeConfig, addrs map
 	if err := d.writeEdgeConfig(ctx, conf); err != nil {
 		return err
 	}
+	addr, httpPort, httpsPort := d.opts.edgePorts()
+	if p := d.takenPort(ctx, addr, httpPort, httpsPort); p != 0 {
+		return d.edgeFailed(fmt.Errorf("port %d: address already in use", p))
+	}
 	if err := d.start(ctx, engine.EdgeName); err != nil {
 		return d.edgeFailed(err)
 	}

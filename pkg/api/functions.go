@@ -73,6 +73,8 @@ type FunctionSpec struct {
 	Network        string            `json:"network,omitempty"`
 	Subnet         string            `json:"subnet,omitempty"`
 	BucketAccess   []BucketGrant     `json:"bucketAccess,omitempty"`
+	// ImageCredentialsSecret names the secret the image is pulled with (L2-017 REG-01).
+	ImageCredentialsSecret string `json:"imageCredentialsSecret,omitempty"`
 	// Placed chooses the machine it runs on (ADR-044).
 	Placed
 }
@@ -139,6 +141,7 @@ func normalizeFunction(s FunctionSpec) FunctionSpec {
 func validateFunction(s FunctionSpec) []FieldError {
 	errs := validateImage(s.Image, "spec.image")
 	errs = append(errs, validateCommand(s.Command)...)
+	errs = append(errs, validateImageCredentials(s.ImageCredentialsSecret)...)
 	errs = append(errs, validateEnv(s.Env, s.SecretEnv)...)
 	for _, k := range append(sortedKeys(s.Env), sortedKeys(s.SecretEnv)...) {
 		if strings.HasPrefix(k, ReservedEnvStart) {

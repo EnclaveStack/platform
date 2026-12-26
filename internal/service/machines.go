@@ -451,7 +451,7 @@ func (s *Machines) Drain(ctx context.Context, p Principal, name string) (api.Dra
 			if err != nil || r.Phase == api.PhaseDeleting {
 				continue
 			}
-			if pl, _ := api.PlacementOf(spec); pl.Machine != "" || len(api.MountedVolumes(spec)) > 0 && r.Kind != api.KindVolume {
+			if pl, _ := api.PlacementOf(spec); pl.Machine != "" || len(api.MountedVolumes(spec)) > 0 && r.Kind != api.KindVolume || projectOn(r) != nil {
 				out.Pinned = append(out.Pinned, qualifiedRef(r))
 				continue
 			}
@@ -647,6 +647,9 @@ func (s *Resources) checkMove(ctx context.Context, q *store.Queries, r *domain.R
 	pa, _ := api.PlacementOf(after)
 	if !ok || r.Machine == "" || pa.Machine == pb.Machine && labelsEqual(pa.MachineLabels, pb.MachineLabels) {
 		return nil
+	}
+	if err := projectOn(r); err != nil { // a move ends with the resource running there
+		return err
 	}
 	if pa.Machine != "" {
 		to, err := q.GetMachineByName(ctx, pa.Machine)

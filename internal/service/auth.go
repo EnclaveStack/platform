@@ -152,6 +152,8 @@ type Auth struct {
 	Throttle *auth.Throttle
 	Now      func() time.Time
 	Log      *slog.Logger
+	// Queue wakes the reconciler for resources that a project's state turns on or off (ADR-066).
+	Queue Queue
 	// ConsoleURL builds invite links: the console's base URL, without a trailing slash.
 	ConsoleURL func(ctx context.Context) string
 	// SendMail sends EnclaveStack's own email through an email service of a project (invite links, IAM-04);

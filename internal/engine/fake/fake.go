@@ -17,6 +17,7 @@ import (
 	"github.com/enclavestack/platform/internal/domain"
 	"github.com/enclavestack/platform/internal/engine"
 	"github.com/enclavestack/platform/internal/lb"
+	"github.com/enclavestack/platform/internal/registry"
 	"github.com/enclavestack/platform/pkg/api"
 )
 
@@ -83,10 +84,12 @@ type Driver struct {
 	jobs            map[string]*fakeRun
 	jobStarts       map[string]int // survives a finished run, so a second start shows
 	data            map[string]string
-	images          map[string]string            // built image tag → resource ID
-	jobImages       map[string]string            // run ID → the image it started with
-	jobRuns         map[string]engine.JobRun     // run ID → what it started with, kept after it ends
-	appEnv          map[string]map[string]string // app ID → the environment its last ensure gave
+	failRestores    map[string]int                   // see FailRestores
+	images          map[string]string                // built image tag → resource ID
+	jobImages       map[string]string                // run ID → the image it started with
+	jobRuns         map[string]engine.JobRun         // run ID → what it started with, kept after it ends
+	appEnv          map[string]map[string]string     // app ID → the environment its last ensure gave
+	appRegistry     map[string]*registry.Credentials // app ID → what its last ensure would pull with
 	builds          int
 	networks        map[string]*network // engine network name → network
 	rules           map[string]*fakeRules
@@ -331,6 +334,10 @@ func (d *Driver) ensureApp(ctx context.Context, in engine.EnsureInput, f *Fault,
 		d.appEnv = map[string]map[string]string{}
 	}
 	d.appEnv[r.ID] = maps.Clone(in.Env)
+	if d.appRegistry == nil {
+		d.appRegistry = map[string]*registry.Credentials{}
+	}
+	d.appRegistry[r.ID] = in.Registry
 	cur := d.runtimes[r.ID]
 	_, built := d.images[spec.Image]
 	d.mu.Unlock()
@@ -338,6 +345,15 @@ func (d *Driver) ensureApp(ctx context.Context, in engine.EnsureInput, f *Fault,
 		return nil, engine.Permanent(fmt.Errorf("the built image %s is gone; redeploy to build it again", spec.Image))
 	}
 	if cur != nil && cur.generation == r.Generation && !in.Recreate {
+		if f != nil && f.Permanent && !cur.running { // starting it again checks its health, as Docker's driver does
+			return nil, engine.Permanent(errors.New(f.Message))
+		}
+		if f != nil && f.TransientFailures > 0 && !cur.running {
+			d.mu.Lock()
+			f.TransientFailures--
+			d.mu.Unlock()
+			return nil, errors.New("engine busy (injected transient fault)")
+		}
 		for _, step := range domain.StepNames[r.Kind] {
 			report.Step(step, api.StepDone)
 		}
@@ -383,6 +399,21 @@ func (d *Driver) ensureApp(ctx context.Context, in engine.EnsureInput, f *Fault,
 				return nil, errors.New("engine busy (injected transient fault)")
 			}
 			d.mu.Unlock()
+		}
+		if b := spec.BeforeDeploy; step == "start" && b != nil {
+			engine.Event(report, "before_deploy_started", "The before-deploy command started.")
+			// As jobs here: "exit N" in the command is its exit code.
+			if m := exitArg.FindStringSubmatch(strings.Join(b.Command, " ")); m != nil && m[1] != "0" {
+				report.Step(step, api.StepFailed)
+				msg := fmt.Sprintf("The before-deploy command exited with code %s.", m[1])
+				engine.Event(report, "before_deploy_failed", msg)
+				state := " The app is not running."
+				if cur != nil {
+					state = fmt.Sprintf(" Revision %d is still serving.", cur.revision)
+				}
+				return nil, engine.Permanent(errors.New(msg + " Last output: (no output)." + state))
+			}
+			engine.Event(report, "before_deploy_succeeded", "The before-deploy command succeeded.")
 		}
 		if step == "start" {
 			engine.Event(report, "revision_started", fmt.Sprintf("Revision %d started.", next))
@@ -648,4 +679,11 @@ func (d *Driver) EnvOf(resourceID string) map[string]string {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	return maps.Clone(d.appEnv[resourceID])
+}
+
+// AppRegistry returns the image credentials an app's last ensure had (tests).
+func (d *Driver) AppRegistry(resourceID string) *registry.Credentials {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.appRegistry[resourceID]
 }

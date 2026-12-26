@@ -67,7 +67,7 @@ func TestRelay(t *testing.T) {
 		t.Errorf("a relay publishes 80 and 443 to unprivileged ports: %+v", r.Publish)
 	}
 	cfg := string(r.Files["haproxy.cfg"])
-	for _, want := range []string{"mode tcp", "bind :8080", "bind :8443", "server edge 10.89.0.5:12000 send-proxy-v2 check", "server edge 10.89.0.5:12001 send-proxy-v2 check"} {
+	for _, want := range []string{"mode tcp", "timeout check 1s", "downinter 500ms", "bind :8080", "bind :8443", "server edge 10.89.0.5:12000 send-proxy-v2 check", "server edge 10.89.0.5:12001 send-proxy-v2 check"} {
 		if !strings.Contains(cfg, want) {
 			t.Errorf("relay configuration lacks %q:\n%s", want, cfg)
 		}

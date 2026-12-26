@@ -6,9 +6,9 @@
 | Document ID | L4-001-local-dev-setup-v1 |
 | Layer | L4 — Infrastructure & Deployment |
 | Status | Draft |
-| Version | v20 |
+| Version | v21 |
 | Created | 2026-10-20 |
-| Last Updated | 2026-10-24 |
+| Last Updated | 2026-12-26 |
 | Owner | Soupler |
 | Reviewers | Soupler |
 | Copyright | © 2026 Soupler |
@@ -87,18 +87,20 @@ Full suites (provider acceptance, console e2e, engine e2e, load): `L4-002` §2.
 ## 4 · Known local limitations
 
 - The Docker driver publishes ports on `127.0.0.1`; other machines cannot reach them unless the server runs with `--publish-address 0.0.0.0`.
-- On macOS, Docker runs in a VM: container memory counts against Docker Desktop's limit, not the Mac's.
+- On macOS, Docker runs in a VM: container memory counts against that VM's limit (Docker Desktop's or Colima's), not the Mac's.
 - The fake driver simulates provisioning; it proves the control plane, not the engines. The engine e2e suite proves the engines.
 
 ## 5 · Troubleshooting
 
 | Symptom | Fix |
 |---|---|
-| `engine.available=false`, banner in the console | Start Docker Desktop; queued work resumes automatically |
+| `engine.available=false`, banner in the console | Start Docker Desktop, or run `colima start`; queued work resumes automatically |
 | Setup code lost | Restart the server: until the admin account exists, every start prints a fresh setup code and the old one stops working |
 | `tofu` uses a registry provider instead of the local build | Run `make provider-dev` and `export TF_CLI_CONFIG_FILE=$HOME/.tofurc.enclave` |
-| Docker driver says the engine is unavailable on macOS | Start Docker Desktop. Without `DOCKER_HOST`, EnclaveStack uses `/var/run/docker.sock`, else Docker Desktop's `~/.docker/run/docker.sock` |
+| Docker driver says the engine is unavailable on macOS | Start Docker Desktop, or run `colima start`. Without `DOCKER_HOST`, EnclaveStack uses the first engine that answers: `/var/run/docker.sock`, `$XDG_RUNTIME_DIR`, `$COLIMA_HOME`, then Docker Desktop, Colima's default profile, OrbStack and Rancher Desktop in your home folder. It looks again for each connection. OrbStack and Rancher Desktop are not tested |
 | A bucket fails at the `objectstore` step | The object store image must be pullable: `docker pull` the digest in `internal/engine/docker` (`DefaultObjectStoreImage`, ADR-013) |
+| With Colima, tests on real Docker time out waiting for a server or a mounted file is an empty folder | Colima shares only your home folder with Docker, and macOS puts temporary files outside it: `mkdir -p ~/.es-t && export TMPDIR=~/.es-t`, then run the test again. Keep the path short: macOS allows a socket 104 characters, and the OpenTofu tests make theirs there |
+| Docker's disk is full after many builds | `docker system df` shows what uses it; `docker builder prune` removes build caches only |
 | `listen on 127.0.0.1:7070: address already in use` | Another `enclave server` is running; stop it or pass `--listen 127.0.0.1:7171` |
 
 ## 6 · Server flags for development and automation
@@ -116,7 +118,8 @@ Full suites (provider acceptance, console e2e, engine e2e, load): `L4-002` §2.
 | `--fake-step-delay`, `--fake-faults` (hidden) | `300ms`, — | Fake driver timing and fault injection (`name:transient=N;other:permanent`) |
 | `--setup-code-file` (hidden) | — | Also write the setup code to a 0600 file, for e2e automation |
 | `--drift-interval`, `--poll-interval` (hidden) | `60s`, `2s` | Faster reconciler timing for tests |
-| `--gate-listen` | Docker Desktop `127.0.0.1:7172`; Linux the default network's gateway address, port 7172 | Where the gate listens for the edge proxy (ADR-053). Never make it reachable from outside the computer |
+| `--gate-listen` | A Mac, and Docker Desktop anywhere: `127.0.0.1:7172`; Linux the default network's gateway address, port 7172 | Where the gate listens for the edge proxy (ADR-053). Never make it reachable from outside the computer |
+| `--keep-awake` | off | Keeps the computer from sleeping while the server runs (HOM-02). `enclave server install --keep-awake` makes it part of the service |
 | `--cloudflare-api` (hidden) | `https://api.cloudflare.com/client/v4` | Point the Cloudflare tunnel plug-in at a fake for tests |
 
 ## v0.3 prerequisites (planned)
@@ -171,9 +174,16 @@ Full suites (provider acceptance, console e2e, engine e2e, load): `L4-002` §2.
 - **Custom connectors** need only their image. EnclaveStack sets `ENCLAVE_UPSTREAM`; the connector must forward HTTP to it.
 - **Cloudflare tunnels** need a free Cloudflare account with the domain's DNS there (Cloudflare: **Add a site**, then change the domain's name servers at the registrar to the two Cloudflare gives; this takes minutes to a day). They also need an API token (**My Profile › API Tokens › Create Token › Custom**) with Account › **Cloudflare Tunnel › Edit**, Zone › **DNS › Edit** for that zone, and, for Cloudflare Access, Account › **Access: Apps and Policies › Edit**. Store it as a secret, `enclave secret create cf --value '<token>'`, and pass the account ID (on the zone's overview page) to the tunnel: `enclave tunnel create home --provider cloudflare --credentials cf --account-id <id>`.
 - **An edge machine** (own-server relay) needs a Linux server with a public IPv4 address, Docker, the same EnclaveStack version, and inbound TCP 80, 443 and 7071 and UDP 51820. The smallest plan of most providers is enough (1 vCPU, 512 MB–1 GB). The main machine needs nothing open.
-- **Trying a relay on one computer:** `make machine2 EDGE=1` starts the Docker-in-Docker second machine as an edge machine, with its ports 80/443 published on `127.0.0.2`. Then `curl --resolve dev.example.test:443:127.0.0.2 https://dev.example.test` goes through the relay, with Pebble issuing the certificate.
+- **Trying a relay on one computer:** `make e2e-machines EDGE=1` runs the whole path on real Docker: a Docker-in-Docker edge machine joined from the main side, a relay, and a certificate from Pebble through it. When it fails it prints the edge proxy's and the relay's logs; `ENCLAVE_E2E_KEEP=1` leaves the containers for a look.
 - **Automated tests never touch Cloudflare.** `internal/tunnel` tests run against an in-process fake of the tunnel, DNS and Access endpoints (`--cloudflare-api`). The connector itself is tested on real Docker with a fake that speaks enough of the protocol to hand out a quick hostname. The live checks in `L5-001` §2h are run by hand with a real account and a real VPS.
 - **Looking at a tunnel:** `docker logs es-tunnel-<hash>` shows the connector's connections (it never prints the token); `docker exec es-system-edge wget -qO- localhost:2019/config/` shows the edge configuration, tunnel listeners included. Remove connectors only through EnclaveStack, never by name pattern.
+
+## Portable environments prerequisites (`L2-017`)
+
+- **Two environments on one computer:** two projects of one server are enough. For two servers, start a second with its own folder and port: `enclave server --data-dir /tmp/second --listen 127.0.0.1:7171 --driver fake`, then `enclave login --name second --server http://127.0.0.1:7171`.
+- **The example** is `examples/environments/enclave.yaml`. `enclave up stage --dry-run` in that folder shows its plan and changes nothing.
+- **Tests on real Docker:** `make e2e` includes the environments and the control-plane backup, with MinIO in place of S3; `make engine-docker` includes copies of every engine and a registry with a password. Nothing calls AWS.
+- **The service:** `enclave server install` writes `~/Library/LaunchAgents` on a Mac and a systemd user service on Linux. Unit tests check what it writes; only a run by hand checks that it starts (`L5-001` §2l).
 
 ## Version history
 
@@ -199,3 +209,4 @@ Full suites (provider acceptance, console e2e, engine e2e, load): `L4-002` §2.
 | v18 | 2026-10-23 | Soupler | `make install`: put `enclave` on the PATH |
 | v19 | 2026-10-23 | Soupler | Points people who only use EnclaveStack to the user guide (`L5-004`) |
 | v20 | 2026-10-24 | Soupler | Public access prerequisites and flags: nothing open at home, Cloudflare account, DNS and token, edge machine requirements, a local relay with machine2, tests against fakes, inspection (L2-014) |
+| v21 | 2026-12-26 | Soupler | Portable environments prerequisites and `--keep-awake` (`L2-017`); Colima and temporary files, a full Docker disk; `make machine2` has no edge mode: use `make e2e-machines EDGE=1` |

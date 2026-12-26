@@ -14,9 +14,11 @@ import (
 
 // ObjectInfo is one object of a bucket.
 type ObjectInfo struct {
-	Key         string            `json:"key"`
-	Size        int64             `json:"size"`
-	Modified    time.Time         `json:"modified"`
+	Key      string    `json:"key"`
+	Size     int64     `json:"size"`
+	Modified time.Time `json:"modified"`
+	// ETag is the store's own mark of the contents, in listings. Two files with one ETag are the same.
+	ETag        string            `json:"etag,omitempty"`
 	ContentType string            `json:"contentType"`
 	Tags        map[string]string `json:"tags,omitempty"`
 }

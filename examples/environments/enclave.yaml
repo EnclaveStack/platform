@@ -1,0 +1,36 @@
+# One product in two environments (user guide §18.6). Both are projects of one EnclaveStack server here, so you can
+# try it on one computer; give each environment a server of its own for real use.
+#
+#   enclave login --name here
+#   enclave up prod                 # asks for the secret, and makes prod the live environment
+#   enclave up stage --secrets-from prod
+#   enclave copy prod stage         # stage gets prod's data, with emails masked
+#   enclave switch prod stage       # stage is live now, and prod is stopped
+#   enclave envs
+name: shop
+vars: { greeting: Hello }
+secrets: [session-key] # names only: this file never holds a value
+
+resources:
+  database/main: { version: "17" }
+  cache/sessions: { mode: durable }
+  volume/uploads: { type: filesystem }
+  app/web:
+    image: nginx:1.27-alpine
+    port: 80
+    publish: true
+    volumes: [{ volume: uploads, path: /usr/share/nginx/html/uploads }]
+    env: { GREETING: "${greeting}" }
+    secretEnv: { SESSION_KEY: session-key }
+
+environments:
+  prod:
+    server: here
+    project: shop-prod
+  stage:
+    server: here
+    project: shop-stage
+    vars: { greeting: Hello from stage }
+
+copy:
+  database/main: {} # for example: { leaveOut: [audit_log], mask: { users.email: email } }

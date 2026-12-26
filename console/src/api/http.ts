@@ -151,7 +151,7 @@ export function createHttpApi(base: string, opts: HttpOptions = {}): EnclaveApi 
     acceptInvite: (code, password) => call<Session>({ method: 'POST', path: '/invite', body: { code, password } }),
     listProjects: async () => (await call<{ items: Project[] }>({ method: 'GET', path: '/projects' })).items,
     createProject: (name, description) => call<Project>({ method: 'POST', path: '/projects', body: { name, description } }),
-    updateProject: (name, description) => call<Project>({ method: 'PATCH', path: `/projects/${enc(name)}`, body: { description } }),
+    updateProject: (name, change) => call<Project>({ method: 'PATCH', path: `/projects/${enc(name)}`, body: change }),
     deleteProject: async (name) => {
       await call<unknown>({ method: 'DELETE', path: `/projects/${enc(name)}` });
     },
@@ -192,6 +192,7 @@ export function createHttpApi(base: string, opts: HttpOptions = {}): EnclaveApi 
     revealSecret: async (id) => (await call<{ value: string }>({ method: 'GET', path: `/resources/${enc(id)}/value` })).value,
     runNow: (id) => call<Run>({ method: 'POST', path: `/resources/${enc(id)}/actions/run` }),
     restore: (id, req) => call<Resource>({ method: 'POST', path: `/resources/${enc(id)}/actions/restore`, body: req }),
+    undoCopy: (id) => call<Resource>({ method: 'POST', path: `/resources/${enc(id)}/undo-copy` }),
     listRuns: async (id) => (await call<{ items: Run[] }>({ method: 'GET', path: `/resources/${enc(id)}/runs?limit=50` })).items,
     getRun: (id, runId) => call<RunDetail>({ method: 'GET', path: `/resources/${enc(id)}/runs/${enc(runId)}` }),
     invoke: (id, event, wait = false) =>

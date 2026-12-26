@@ -56,7 +56,8 @@ function outputText(k: string, v: unknown): string {
   if (Array.isArray(v)) return v.map(String).join(', ');
   if (k === 'tls') return v ? 'Yes: TLS only' : 'No';
   if (k === 'initScript') return 'Ran when it was made';
-  if (k === 'expiresAt') return new Date(String(v)).toLocaleString();
+  if (k === 'dnsHeld') return v ? 'Yes' : 'No';
+  if (k === 'expiresAt' || k === 'copiedAt' || k === 'previousDataFrom') return new Date(String(v)).toLocaleString();
   if (k === 'lastDeploy') return DEPLOY_LABEL[String(v)] ?? String(v);
   if (k === 'certificateState') return CERT_LABEL[String(v)] ?? String(v);
   if (k === 'nextRunAt' || k === 'lastRunAt' || k === 'lastSuccessAt') return new Date(String(v)).toLocaleString(undefined, { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
@@ -85,7 +86,7 @@ function outputText(k: string, v: unknown): string {
 }
 
 /** Outputs that are bookkeeping, not facts for people. */
-const HIDDEN_OUTPUTS = new Set(['caCertificate', 'triggers', 'latestRevision', 'pendingRestore', 'builtInputs', 'appliedTargets', 'backends', 'owned', 'linkPort', 'webPort', 'dnsRecord', 'dnsRecordOwned', 'dnsZone']);
+const HIDDEN_OUTPUTS = new Set(['caCertificate', 'triggers', 'latestRevision', 'pendingRestore', 'pendingCopy', 'builtInputs', 'appliedTargets', 'backends', 'owned', 'linkPort', 'webPort', 'dnsRecord', 'dnsRecordOwned', 'dnsZone']);
 
 const BUILD_LABEL: Record<string, string> = { succeeded: 'Succeeded', failed: 'Failed', skipped: 'Skipped — nothing changed' };
 const DEPLOY_LABEL: Record<string, string> = { succeeded: 'Succeeded', failed: 'Failed — previous revision kept', in_progress: 'In progress' };
@@ -112,6 +113,7 @@ export function ResourceDetailView({ id, back, onChanged, onDeleted }: Props) {
   const [addingRecord, setAddingRecord] = useState(false);
   const [spawning, setSpawning] = useState<Spawn | null>(null);
   const [confirmPurge, setConfirmPurge] = useState(false);
+  const [confirmUndo, setConfirmUndo] = useState(false);
   const [transcoding, setTranscoding] = useState(false);
   const [invoking, setInvoking] = useState(false);
   const navigate = useNavigate();
@@ -282,6 +284,9 @@ export function ResourceDetailView({ id, back, onChanged, onDeleted }: Props) {
             {r.kind === 'transcoder' && r.status.phase === 'ready' && (
               <Button size="sm" icon={<Icons.Play />} disabled={busy} onClick={() => setTranscoding(true)}>Transcode a file</Button>
             )}
+            {typeof r.outputs.previousDataFrom === 'string' && r.outputs.previousDataFrom && !r.outputs.pendingCopy && (
+              <Button size="sm" icon={<Icons.History />} disabled={busy} onClick={() => setConfirmUndo(true)}>Undo the copy</Button>
+            )}
             {canRedeploy && <Button size="sm" icon={<Icons.RefreshCw />} disabled={busy} onClick={() => run(`Redeploying ${r.name}`, () => api.action(r.id, 'redeploy'))}>Redeploy</Button>}
             {r.kind === 'vm' && r.status.phase !== 'deleting' && ((r.spec as VMSpec).power === 'stopped'
               ? <Button size="sm" icon={<Icons.Play />} disabled={busy} onClick={() => run(`Starting ${r.name}`, () => api.action(r.id, 'start'))}>Start</Button>
@@ -419,6 +424,20 @@ export function ResourceDetailView({ id, back, onChanged, onDeleted }: Props) {
             }}
           />
         </Drawer>
+      )}
+      {confirmUndo && (
+        <ConfirmDialog
+          title={`Bring back the data ${r.name} had before the copy?`}
+          danger
+          busy={busy}
+          confirmLabel="Undo the copy"
+          body={<p>What was copied into it, and everything written since, is replaced. The project {r.project} must be paused.</p>}
+          onConfirm={() => {
+            void run(`Bringing back the data of ${r.name}`, () => api.undoCopy(r.id));
+            setConfirmUndo(false);
+          }}
+          onCancel={() => setConfirmUndo(false)}
+        />
       )}
       {confirmPurge && (
         <ConfirmDialog
@@ -666,15 +685,19 @@ function Overview({ r, canReveal }: { r: Resource; canReveal: boolean }) {
   const api = useApi();
   const secrets = useLoad(`detail-secrets:${r.project}:${r.updatedAt}`, () => api.listResources('secret', r.project));
   const secretIds = new Map((secrets.data ?? []).map((x) => [x.name, x.id]));
+  // A bucket outside has one address and its owner's keys: what those rows say of a local one isn't true of it.
+  const outsideBucket = r.kind === 'bucket' && Boolean((r.spec as BucketSpec).external);
   const facts: [string, string][] = Object.entries(r.outputs)
-    .filter(([k]) => !HIDDEN_OUTPUTS.has(k))
+    .filter(([k]) => !HIDDEN_OUTPUTS.has(k) && !(outsideBucket && (k === 'internalEndpoint' || k === 'credentialsSecret')))
     .map(([k, v]) => [OUTPUT_LABELS[k] ?? k, outputText(k, v)]);
   switch (r.kind) {
     case 'app': {
       const s = r.spec as AppSpec;
       if (s.source) facts.unshift(['Source', `${s.source.git} @ ${s.source.ref}`]);
       if (s.source?.webhookSecret) facts.push(['Deploys on push', s.source.deployOnPush ? 'Yes' : 'No']);
-      else facts.unshift(['Image', s.image ?? '']);
+      else if (!s.source) facts.unshift(['Image', s.image ?? '']);
+      if (s.imageCredentialsSecret) facts.push(['Image credentials', s.imageCredentialsSecret]);
+      if (s.beforeDeploy) facts.push(['Before each deploy', `${s.beforeDeploy.command.join(' ')}${s.beforeDeploy.image ? ` (in ${s.beforeDeploy.image})` : ''} · at most ${s.beforeDeploy.timeoutSeconds ?? RULES.beforeDeployTimeoutDefault} s`]);
       facts.push(['Network', s.network ? `${s.network}${s.subnet ? ` · ${s.subnet}` : ''}` : 'Default network'], ['Replicas', String(s.replicas ?? 1)])
       facts.push(['Memory', `${s.memoryMiB ?? 256} MiB`], ['Published', s.publish ? 'Yes' : 'No'],
         ['Deploy strategy', s.publish || s.strategy === 'recreate' ? 'Recreate' : 'Rolling'], ['Health check', describeHealthCheck(s.healthCheck, s.port)]);
@@ -690,6 +713,7 @@ function Overview({ r, canReveal }: { r: Resource; canReveal: boolean }) {
       const f = r.spec as FunctionSpec;
       facts.unshift(['Image', f.image], ['Triggers', (f.triggers ?? []).map((t) => (t.schedule ? describeSchedule(t.schedule, t.timeZone) : t.queue ? `queue/${t.queue}` : `bucket/${t.bucket ?? ''}/${t.prefix ?? ''}`)).join(', ') || 'Invoke and topics only']);
       if (f.command?.length) facts.push(['Command', f.command.join(' ')]);
+      if (f.imageCredentialsSecret) facts.push(['Image credentials', f.imageCredentialsSecret]);
       facts.push(['Timeout', `${f.timeoutSeconds ?? RULES.functionTimeoutDefault} s`], ['Runs at once', String(f.concurrency ?? RULES.functionConcurrencyDefault)],
         ['Memory', `${f.memoryMiB ?? RULES.functionMemoryDefault} MiB`], ['Network', f.network ? `${f.network}${f.subnet ? ` · ${f.subnet}` : ''}` : 'Default network']);
       break;
@@ -732,7 +756,7 @@ function Overview({ r, canReveal }: { r: Resource; canReveal: boolean }) {
     }
     case 'cache': {
       const c = r.spec as CacheSpec;
-      facts.unshift(['Engine', 'Redis 7'], ['Max memory', `${c.maxMemoryMiB ?? 256} MiB`], ['Network', c.network ? `${c.network}${c.subnet ? ` · ${c.subnet}` : ''}` : 'Default network']);
+      facts.unshift(['Engine', 'Redis 7'], ['When full', c.mode === 'durable' ? 'Durable: writes are refused, nothing is evicted' : 'Cache: the least recently used keys are evicted'], ['Max memory', `${c.maxMemoryMiB ?? 256} MiB`], ['Network', c.network ? `${c.network}${c.subnet ? ` · ${c.subnet}` : ''}` : 'Default network']);
       break;
     }
     case 'network': {
@@ -764,9 +788,12 @@ function Overview({ r, canReveal }: { r: Resource; canReveal: boolean }) {
       facts.unshift(['Record', `${d.name} ${d.type}`], ['Zone', d.zone], ['Points at', d.machine ? "This machine's public address" : (d.values ?? []).join(', ')], ['TTL', `${d.ttl ?? 300} s`]);
       break;
     }
-    case 'bucket':
-      facts.unshift(['Versioning', (r.spec as BucketSpec).versioning ? 'On' : 'Off']);
+    case 'bucket': {
+      const x = (r.spec as BucketSpec).external;
+      if (x) facts.unshift(['Lives in', 'Outside EnclaveStack'], ['Outside keys', x.credentialsSecret]);
+      else facts.unshift(['Versioning', (r.spec as BucketSpec).versioning ? 'On' : 'Off']);
       break;
+    }
     case 'vm': {
       const v = r.spec as VMSpec;
       const snap = v.image.startsWith(RULES.snapshotImagePrefix);
@@ -796,9 +823,10 @@ function Overview({ r, canReveal }: { r: Resource; canReveal: boolean }) {
     }
     case 'backup': {
       const b = r.spec as BackupSpec;
-      facts.unshift(['Source', b.source.database ? `Database ${b.source.database}` : b.source.volume ? `Volume ${b.source.volume} (its files)` : `Cache ${b.source.cache ?? ''}`],
+      facts.unshift(['Source', b.source.controlPlane ? 'This control plane (every setting and secret)' : b.source.database ? `Database ${b.source.database}` : b.source.volume ? `Volume ${b.source.volume} (its files)` : `Cache ${b.source.cache ?? ''}`],
         ['Stored in', describeDestination(b)], ['Schedule', describeSchedule(b.schedule ?? RULES.backupScheduleDefault, b.timeZone)]);
       facts.push(['Keeps', `The newest ${b.keep ?? RULES.backupKeepDefault}${b.keepDays ? `, at most ${b.keepDays} days old` : ''}`], ['Key prefix', b.prefix ?? RULES.backupPrefixDefault]);
+      if (b.encryptionSecret) facts.push(['Encrypted with', b.encryptionSecret]);
       break;
     }
     case 'domain': {
@@ -1126,8 +1154,16 @@ function BackupRuns({ backup }: { backup: Resource }) {
   const [restoring, setRestoring] = useState<Run | null>(null);
   usePolling(Boolean(runs.data?.some((x) => x.status === 'running')), POLL_MS, runs.reload);
   if (runs.error) return <Alert>{runs.error.message}</Alert>;
+  const controlPlane = Boolean((backup.spec as BackupSpec).source.controlPlane);
   if (runs.data?.length === 0) return <EmptyState>No backups yet. Use Back up now, or wait for the schedule.</EmptyState>;
   return (
+    <Stack gap={4}>
+    {controlPlane && (
+      <Alert tone="info">
+        A control plane is restored on a new machine, not from here. Install EnclaveStack there, then run <Text mono size="sm">enclave server restore</Text>. Keep
+        the passphrase somewhere outside this machine.
+      </Alert>
+    )}
     <Card padding="flush">
       <Table aria-label="Backup runs">
         <thead>
@@ -1144,7 +1180,7 @@ function BackupRuns({ backup }: { backup: Resource }) {
               <td>
                 <Inline gap={2}>
                   {x.status !== 'running' && <Button size="sm" onClick={() => setDetails(x)} aria-label={`Details of run ${x.id}`}>Details</Button>}
-                  {x.status === 'succeeded' && x.artifact && (
+                  {x.status === 'succeeded' && x.artifact && !controlPlane && (
                     <Button size="sm" icon={<Icons.ArchiveRestore />} onClick={() => setRestoring(x)} aria-label={`Restore run ${x.id}`}>Restore</Button>
                   )}
                 </Inline>
@@ -1174,11 +1210,12 @@ function BackupRuns({ backup }: { backup: Resource }) {
       )}
       {restoring && <RestoreDrawer backup={backup} run={restoring} onClose={() => setRestoring(null)} />}
     </Card>
+    </Stack>
   );
 }
 
 /**
- * Restore one run (BAK-06, BAK-07). Into a new database or cache is first and preselected; replacing the
+ * Restore one run (BAK-06, BAK-07). Into a new database, cache or volume is first and preselected; replacing the
  * source's data needs its name typed, and says that a safety backup is taken first.
  */
 function RestoreDrawer({ backup, run, onClose }: { backup: Resource; run: Run; onClose: () => void }) {
@@ -1186,8 +1223,8 @@ function RestoreDrawer({ backup, run, onClose }: { backup: Resource; run: Run; o
   const toast = useToast();
   const navigate = useNavigate();
   const b = backup.spec as BackupSpec;
-  const kind = b.source.cache ? 'cache' : 'database';
-  const source = b.source.database ?? b.source.cache ?? '';
+  const kind = b.source.cache ? 'cache' : b.source.volume ? 'volume' : 'database';
+  const source = b.source.database ?? b.source.cache ?? b.source.volume ?? '';
   const [mode, setMode] = useState<'new' | 'replace'>('new');
   const [name, setName] = useState(`${source}-restored`.slice(0, RULES.nameMax));
   const [confirm, setConfirm] = useState('');

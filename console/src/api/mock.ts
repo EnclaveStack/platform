@@ -3,9 +3,12 @@ import { mockMetrics, normalizeOperate, operateOutputs } from './mock-operate';
 import { BUILTIN_CATALOGUE, choose, joined, MAIN, mainMachine, parseTemplate, renderStack, waitingMachine } from './mock-machines';
 import { ID_PREFIX, MANAGED, ROLES, RULES, STEP_NAMES } from './generated';
 import {
+  type BeforeDeploy,
   ApiError,
   type AppSpec,
   type BucketGrant,
+  type BucketSpec,
+  type S3Destination,
   type BackupSpec,
   type GitSource,
   type CreatedToken,
@@ -58,6 +61,7 @@ import {
   type LogExportSpec,
   type NotificationRecord,
   type Project,
+  type ProjectState,
   type Role,
   type SecretSource,
   type SecretStoreSpec,
@@ -184,6 +188,9 @@ function withoutSecret(t: Token & { secret: string }): Token {
   return { id: t.id, name: t.name, prefix: t.prefix, scope: t.scope, role: t.role, projects: t.projects, userEmail: t.userEmail, createdAt: t.createdAt, lastUsedAt: t.lastUsedAt, expiresAt: t.expiresAt };
 }
 
+/** A new project's state (L3-002 §19.6). */
+const FRESH = { state: 'running' as ProjectState, live: false, settled: true, waiting: [] as string[] };
+
 export function createMockApi(options: MockOptions = {}): EnclaveApi {
   const latency = options.latencyMs ?? 120;
   const stepMs = options.stepMs ?? 600;
@@ -191,7 +198,7 @@ export function createMockApi(options: MockOptions = {}): EnclaveApi {
   const store = new Map<string, Stored>();
   const tokens: (Token & { secret: string })[] = [];
   // v0.7: projects, the people invited to this machine, and the audit log (L3-002 §10).
-  const projects = new Map<string, Project>([[RULES.defaultProject, { name: RULES.defaultProject, description: 'Everything made before projects existed, and anything made without a project.', createdAt: new Date().toISOString(), resources: 0 }]]);
+  const projects = new Map<string, Project>([[RULES.defaultProject, { name: RULES.defaultProject, description: 'Everything made before projects existed, and anything made without a project.', createdAt: new Date().toISOString(), resources: 0, ...FRESH }]]);
   const people: (UserSummary & { code?: string; password?: string })[] = [];
   const audit: AuditEntry[] = [];
   const incidents = new Map<string, Incident[]>();
@@ -237,9 +244,12 @@ export function createMockApi(options: MockOptions = {}): EnclaveApi {
   /** Outputs of a resource, with the name of an app's or job's own keys while it has bucket access (L2-011 BKA-08). */
   function outputs(r: Resource): Resource['outputs'] {
     const out = kindOutputs(r);
-    if ((r.kind === 'app' || r.kind === 'job' || r.kind === 'function') && ((r.spec as AppSpec | JobSpec).bucketAccess ?? []).length) out.bucketCredentialsSecret = bucketKeysName(r.name);
+    if ((r.kind === 'app' || r.kind === 'job' || r.kind === 'function') && ((r.spec as AppSpec | JobSpec).bucketAccess ?? []).length) out.bucketCredentialsSecret = outsideOf((r.spec as AppSpec).bucketAccess)?.credentialsSecret ?? bucketKeysName(r.name);
     return out;
   }
+
+  /** Where granted buckets live when they are outside; they all are or none is (EXB-02). */
+  const outsideOf = (gs: BucketGrant[] | undefined) => (gs?.[0] ? (byName('bucket', gs[0].bucket)?.r.spec as BucketSpec | undefined)?.external : undefined);
 
   const bucketKeysName = (name: string) => `${name}-bucket-credentials`;
 
@@ -253,10 +263,11 @@ export function createMockApi(options: MockOptions = {}): EnclaveApi {
   function syncBucketKeys(s: Stored, before: BucketGrant[] | undefined) {
     const grants = (s.r.spec as AppSpec | JobSpec).bucketAccess ?? [];
     const keys = byName('secret', bucketKeysName(s.r.name));
-    if (grants.length && !keys) {
+    const own = grants.length > 0 && !outsideOf(grants);
+    if (own && !keys) {
       const id = Math.random().toString(36).slice(2, 18).padEnd(16, '0');
       insert('secret', bucketKeysName(s.r.name), {}, s.r.id, JSON.stringify({ accessKey: `esr-${id}`, secretKey: Math.random().toString(36).slice(2) + '-Hc7' }));
-    } else if (!grants.length && keys && keys.r.ownerId === s.r.id) store.delete(keys.r.id);
+    } else if (!own && keys && keys.r.ownerId === s.r.id) store.delete(keys.r.id);
     if (JSON.stringify(before ?? []) !== JSON.stringify(grants)) {
       addEvent(s, 'bucket_access', grants.length
         ? `Bucket access: ${grants.map((g) => `${g.bucket} ${g.access === 'readwrite' ? 'read and write' : 'read'}`).join(', ')}.`
@@ -314,8 +325,11 @@ export function createMockApi(options: MockOptions = {}): EnclaveApi {
       }
       case 'cache':
         return { host: '127.0.0.1', port, internalHost: internal, internalPort: 6379 };
-      case 'bucket':
+      case 'bucket': {
+        const x = (r.spec as BucketSpec).external;
+        if (x) return { endpoint: x.endpoint, internalEndpoint: x.endpoint, externalBucket: x.bucket, credentialsSecret: x.credentialsSecret };
         return { endpoint: 'http://127.0.0.1:41999', internalEndpoint: 'http://es-system-objectstore:9000', bucket: r.name, credentialsSecret: MANAGED.objectStoreCredentials };
+      }
       case 'app': {
         // Every deploy is a new revision (ADR-016); numbers only grow.
         const s = r.spec as AppSpec;
@@ -495,10 +509,26 @@ export function createMockApi(options: MockOptions = {}): EnclaveApi {
     return { ...out, ...extra };
   }
 
+  const offIn = (kind: Kind, state: ProjectState) =>
+    ((state === 'paused' ? RULES.offWhenPaused : state === 'stopped' ? RULES.offWhenStopped : []) as readonly Kind[]).includes(kind);
+  const shownProject = (p: Project): Project => {
+    const all = [...store.values()].filter((o) => o.r.project === p.name && o.r.status.phase !== 'deleting');
+    const waiting = all.filter((o) => ['pending', 'provisioning', 'updating'].includes(o.r.status.phase)).map((o) => `${o.r.kind}/${o.r.name}`).sort();
+    return { ...p, resources: all.length, waiting, settled: waiting.length === 0 };
+  };
+
   // Simulated reconciler: walks the kind's steps, then ready — or failed for names starting "fail-".
   function reconcile(s: Stored, from: Phase) {
     if (s.timer) clearTimeout(s.timer);
     const r = s.r;
+    if (offIn(r.kind, projects.get(r.project)?.state ?? 'running')) {
+      r.status = { ...r.status, phase: from, message: `Stopping with the project ${r.project}.`, steps: [], lastTransitionAt: now() };
+      s.timer = setTimeout(() => {
+        r.status = { ...r.status, phase: 'stopped', message: `Off with the project ${r.project}.`, lastTransitionAt: now() };
+        addEvent(s, 'stopped', r.status.message);
+      }, stepMs);
+      return;
+    }
     // Placed kinds go to a machine first (ADR-044); one that changes machine moves (MOVE-*).
     const placedKind = (RULES.placedKinds as readonly Kind[]).includes(r.kind);
     const current = placedKind ? (r.outputs.machine as string | undefined) : undefined;
@@ -572,6 +602,8 @@ export function createMockApi(options: MockOptions = {}): EnclaveApi {
       if (i === r.status.steps.length) {
         // A stack keeps the template, version and outputs it was rendered with (L3-002 §11.7).
         r.outputs = r.kind === 'stack' ? r.outputs : within(r.project, () => withPrivate(r, outputs(r)));
+        // As "fail-" names fail, a new "copied-" one holds data copied from another environment.
+        if (r.name.startsWith('copied-') && r.status.observedGeneration === 0) r.outputs = { ...r.outputs, copiedFrom: 'prod', copiedAt: now(), previousDataFrom: now() };
         if (target) r.outputs.machine = target;
         if (movingFrom) addEvent(s, 'moved', `Moved to ${target ?? ''} in ${Math.round((stepMs * r.status.steps.length) / 1000)} s; unavailable for ${Math.round(stepMs / 1000)} s.`);
         r.status = { ...r.status, phase: 'ready', observedGeneration: r.generation, lastTransitionAt: now() };
@@ -617,7 +649,9 @@ export function createMockApi(options: MockOptions = {}): EnclaveApi {
         const pv = spec.previews as Previews | undefined;
         const previews = pv && { ...pv, ttlHours: pv.ttlHours || RULES.previewTtlDefault, maxActive: pv.maxActive || RULES.previewMaxActiveDefault,
           ...(pv.domain ? { domain: { ...pv.domain, suffix: pv.domain.suffix.trim().toLowerCase().replace(/\.$/, ''), tls: pv.domain.tls || (pv.domain.zone || pv.domain.tunnel ? 'auto' : 'internal') } } : {}) };
-        return { memoryMiB: RULES.appMemoryDefault, strategy: 'rolling', ...spec, ...(healthCheck ? { healthCheck } : {}), ...(source ? { source } : {}), ...(previews ? { previews } : {}) };
+        const bd = spec.beforeDeploy as BeforeDeploy | undefined;
+        const beforeDeploy = bd && { ...bd, timeoutSeconds: bd.timeoutSeconds || RULES.beforeDeployTimeoutDefault };
+        return { memoryMiB: RULES.appMemoryDefault, strategy: 'rolling', ...spec, ...(beforeDeploy ? { beforeDeploy } : {}), ...(healthCheck ? { healthCheck } : {}), ...(source ? { source } : {}), ...(previews ? { previews } : {}) };
       }
       case 'database': {
         const engine = (spec.engine as string | undefined) ?? RULES.databaseEngine;
@@ -647,7 +681,7 @@ export function createMockApi(options: MockOptions = {}): EnclaveApi {
         return { mode: 'capture', keepMessages: RULES.keepMessagesDefault, ...spec, ...(relay ? { relay: { port: RULES.relayPortDefault, tls: 'starttls', ...relay } } : {}) };
       }
       case 'cache':
-        return { engine: RULES.cacheEngine, version: RULES.cacheVersion, maxMemoryMiB: RULES.cacheMemoryDefault, ...spec };
+        return { engine: RULES.cacheEngine, version: RULES.cacheVersion, maxMemoryMiB: RULES.cacheMemoryDefault, mode: 'cache', ...spec };
       case 'bucket':
         return { versioning: false, ...spec };
       case 'secret':
@@ -737,10 +771,25 @@ export function createMockApi(options: MockOptions = {}): EnclaveApi {
       });
     }
     if (kind === 'app' || kind === 'job' || kind === 'function') {
+      const pull = (spec as unknown as AppSpec).imageCredentialsSecret;
+      if (pull && !byName('secret', pull)) details.push({ field: 'spec.imageCredentialsSecret', code: 'NOT_FOUND', message: `There's no secret named ${pull}.` });
       ((spec as unknown as AppSpec).bucketAccess ?? []).forEach((g, i) => {
         const b = byName('bucket', g.bucket);
         if (!b || b.r.status.phase === 'deleting') details.push({ field: `spec.bucketAccess[${i}].bucket`, code: 'NOT_FOUND', message: `There's no bucket named ${g.bucket}.` });
+        const gs = (spec as unknown as AppSpec).bucketAccess ?? [];
+        const [first, here] = [outsideOf(gs), outsideOf([g])];
+        const place = (x: S3Destination | undefined) => (x ? [x.endpoint, x.region ?? '', x.credentialsSecret].join('|') : '');
+        if (b && place(first) !== place(here)) details.push({ field: `spec.bucketAccess[${i}].bucket`, code: 'NOT_ALLOWED', message: `A program has one set of AWS variables, so ${g.bucket} must live where ${gs[0]?.bucket ?? ''} does, with the same credentials secret.` });
+        if (here && g.access !== 'readwrite') details.push({ field: `spec.bucketAccess[${i}].access`, code: 'NOT_ALLOWED', message: `EnclaveStack can't limit the keys of ${g.bucket}, which is outside. Choose readwrite, and limit the keys where the bucket lives.` });
       });
+    }
+    // A control plane's passphrase opens every secret, so only backups can name it (CPB-03).
+    for (const [k, name] of Object.entries((spec as unknown as AppSpec).secretEnv ?? {})) {
+      if (kind !== 'backup' && opensControlPlane(name)) details.push({ field: `spec.secretEnv.${k}`, code: 'NOT_ALLOWED', message: `The secret ${name} opens the control plane's backups, so only backups can use it, as their passphrase.` });
+    }
+    if (kind === 'bucket') {
+      const x = (spec as unknown as BucketSpec).external;
+      if (x && !byName('secret', x.credentialsSecret)) details.push({ field: 'spec.external.credentialsSecret', code: 'NOT_FOUND', message: `There's no secret named ${x.credentialsSecret}.` });
     }
     if (kind === 'job') {
       const j = spec as unknown as JobSpec;
@@ -769,8 +818,9 @@ export function createMockApi(options: MockOptions = {}): EnclaveApi {
           missing('volume', b.source.volume, 'spec.source');
           const v = byName('volume', b.source.volume);
           if (v && (v.r.spec as VolumeSpec).type === 'disk') details.push({ field: 'spec.source.volume', code: 'NOT_ALLOWED', message: `The volume ${b.source.volume} is a disk. Back up disks with a snapshot.` });
-        } else missing('cache', b.source.cache, 'spec.source');
+        } else if (!b.source.controlPlane) missing('cache', b.source.cache, 'spec.source');
       }
+      if (b.encryptionSecret) missing('secret', b.encryptionSecret, 'spec.encryptionSecret');
       if (b.destination.bucket) missing('bucket', b.destination.bucket, 'spec.destination.bucket');
       else if (b.destination.s3) missing('secret', b.destination.s3.credentialsSecret, 'spec.destination.s3.credentialsSecret');
     }
@@ -847,6 +897,8 @@ export function createMockApi(options: MockOptions = {}): EnclaveApi {
       const c = spec as unknown as CDNSpec;
       const [k = '', name] = c.origin.split('/');
       const origin = exists(k as Kind, name, 'spec.origin');
+      if (origin && (origin.r.spec as BucketSpec).external)
+        details.push({ field: 'spec.origin', code: 'NOT_ALLOWED', message: `The bucket ${name ?? ''} is outside EnclaveStack, and a CDN needs public reads, which are set where the bucket lives.` });
       if (origin && k === 'app' && !c.originPort && !(origin.r.spec as AppSpec).port)
         details.push({ field: 'spec.originPort', code: 'REQUIRED', message: `The app ${name ?? ''} has no port. Give the app a port, or set the origin port here.` });
       if (c.zone) exists('zone', c.zone, 'spec.zone');
@@ -955,12 +1007,17 @@ export function createMockApi(options: MockOptions = {}): EnclaveApi {
     return fail(new ApiError('FUNCTION_BUSY', msg, 429, { requestId: 'req_mock', retryAfterSeconds: 5 }));
   };
 
+  /** Whether a secret of the project is the passphrase of a control-plane backup (CPB-03). */
+  const opensControlPlane = (name: string) =>
+    [...store.values()].some((o) => o.r.kind === 'backup' && o.r.project === scope && o.r.status.phase !== 'deleting' && (o.r.spec as BackupSpec).source.controlPlane
+      && (o.r.spec as BackupSpec).encryptionSecret === name);
+
   const backupsUsing = (r: Resource) =>
     [...store.values()].filter((o) => {
       if (o.r.kind !== 'backup' || o.r.status.phase === 'deleting' || o.r.project !== r.project) return false;
       const b = o.r.spec as BackupSpec;
       return (r.kind === 'database' && b.source.database === r.name) || (r.kind === 'cache' && b.source.cache === r.name) || (r.kind === 'volume' && b.source.volume === r.name)
-        || (r.kind === 'bucket' && b.destination.bucket === r.name) || (r.kind === 'secret' && b.destination.s3?.credentialsSecret === r.name);
+        || (r.kind === 'bucket' && b.destination.bucket === r.name) || (r.kind === 'secret' && (b.destination.s3?.credentialsSecret === r.name || b.encryptionSecret === r.name));
     });
 
   /** A mock backup run: succeeds after a step with a made-up object (no data is kept). */
@@ -973,13 +1030,14 @@ export function createMockApi(options: MockOptions = {}): EnclaveApi {
     setTimeout(() => {
       const isDb = Boolean(b.source.database);
       const isVolume = Boolean(b.source.volume);
-      const source = b.source.database ?? b.source.cache ?? b.source.volume ?? '';
+      const cp = Boolean(b.source.controlPlane);
+      const source = cp ? RULES.controlPlaneSource : (b.source.database ?? b.source.cache ?? b.source.volume ?? '');
       const size = 1_200_000 + Math.floor(Math.random() * 400_000);
       const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\.(\d{3})Z$/, '.$1Z');
       const where = b.destination.bucket ? `http://127.0.0.1:41999/${b.destination.bucket}` : `${(b.destination.s3?.endpoint ?? '').replace(/\/$/, '')}/${b.destination.s3?.bucket ?? ''}`;
-      const [what, engine, ext] = isVolume ? ['volume', 'filesystem volume', 'tar.gz'] : isDb ? ['database', 'postgres', 'pgdump'] : ['cache', 'redis', 'rdb'];
-      Object.assign(run, { status: 'succeeded', finishedAt: now(), message: `Backed up ${what} ${source} (${engine}): ${(size / 2 ** 20).toFixed(1)} MiB.`,
-        artifact: { key: `${b.prefix ?? RULES.backupPrefixDefault}/${source}/${stamp}-${run.id}.${ext}`, sizeBytes: size,
+      const [what, engine, ext] = cp ? ['', 'database and master key', 'tar.gz'] : isVolume ? ['volume', 'filesystem volume', 'tar.gz'] : isDb ? ['database', 'postgres', 'pgdump'] : ['cache', 'redis', 'rdb'];
+      Object.assign(run, { status: 'succeeded', finishedAt: now(), message: `Backed up ${cp ? 'the control plane' : `${what} ${source}`} (${engine}): ${(size / 2 ** 20).toFixed(1)} MiB${b.encryptionSecret ? ', encrypted' : ''}.`,
+        artifact: { key: `${b.prefix ?? RULES.backupPrefixDefault}/${source}/${stamp}-${run.id}.${ext}${b.encryptionSecret ? '.age' : ''}`, sizeBytes: size,
           sha256: Array.from({ length: 64 }, () => '0123456789abcdef'[Math.floor(Math.random() * 16)]).join(''), destination: where } });
       s.r.outputs = { ...s.r.outputs, lastRunStatus: 'succeeded', lastRunAt: run.finishedAt ?? now(), lastSuccessAt: run.finishedAt ?? now() };
       // Retention (BAK-04): beyond the newest `keep`, runs lose their stored backup and can't be restored.
@@ -1038,6 +1096,8 @@ export function createMockApi(options: MockOptions = {}): EnclaveApi {
           const t = o.r.spec as TunnelSpec;
           return (r.kind === 'app' && t.app === r.name) || (r.kind === 'secret' && (t.credentialsSecret === r.name || t.gate?.passwordSecret === r.name || Object.values(t.secretEnv ?? {}).includes(r.name)));
         }
+        case 'bucket':
+          return r.kind === 'secret' && (o.r.spec as BucketSpec).external?.credentialsSecret === r.name;
         case 'queue':
           return r.kind === 'queue' && (o.r.spec as QueueSpec).deadLetterQueue === r.name;
         case 'topic':
@@ -1045,7 +1105,7 @@ export function createMockApi(options: MockOptions = {}): EnclaveApi {
         case 'function': {
           const f = o.r.spec as FunctionSpec;
           return (f.triggers ?? []).some((t) => (r.kind === 'queue' && t.queue === r.name) || (r.kind === 'bucket' && t.bucket === r.name))
-            || (r.kind === 'secret' && Object.values(f.secretEnv ?? {}).includes(r.name));
+            || (r.kind === 'secret' && (f.imageCredentialsSecret === r.name || Object.values(f.secretEnv ?? {}).includes(r.name)));
         }
         case 'transcoder': {
           const t = o.r.spec as TranscoderSpec;
@@ -1091,7 +1151,7 @@ export function createMockApi(options: MockOptions = {}): EnclaveApi {
   if (options.seed === 'demo') {
     seedMachine('rack-1', { disk: 'ssd' });
     insert('secret', 'stripe-key', {}, null, 'sk_demo');
-    projects.set('shop', { name: 'shop', description: 'The online shop', createdAt: now(), resources: 0 });
+    projects.set('shop', { name: 'shop', description: 'The online shop', createdAt: now(), resources: 0, ...FRESH });
     const db = insert('database', 'orders', { engine: 'postgres', version: '16' }, null);
     insert('secret', 'orders-password', {}, db.r.id, 'demo-password');
     insert('cache', 'sessions', { engine: 'redis', version: '7', maxMemoryMiB: 256 }, null);
@@ -1401,7 +1461,7 @@ export function createMockApi(options: MockOptions = {}): EnclaveApi {
         machineRole: u.machineRole, projectRoles: { ...u.projectRoles }, token: null });
     },
 
-    listProjects: () => guard() ?? wait([...projects.values()].map((p) => ({ ...p, resources: resourcesIn(p.name).length }))),
+    listProjects: () => guard() ?? wait([...projects.values()].map(shownProject)),
     createProject: (name, description) => {
       const blocked = guard();
       if (blocked) return blocked;
@@ -1409,20 +1469,29 @@ export function createMockApi(options: MockOptions = {}): EnclaveApi {
       if (n) return validationFailed([{ field: 'name', code: 'INVALID_FORMAT', message: n }]);
       if ([...description].length > RULES.projectDescriptionMax) return validationFailed([{ field: 'description', code: 'TOO_LONG', message: 'Use at most 280 characters.' }]);
       if (projects.has(name)) return fail(err('NAME_TAKEN', `A project named ${name} already exists.`, 409, [{ field: 'name', code: 'NOT_ALLOWED', message: `A project named ${name} already exists.` }]));
-      const p: Project = { name, description: description.trim(), createdAt: now(), resources: 0 };
+      const p: Project = { name, description: description.trim(), createdAt: now(), resources: 0, ...FRESH };
       projects.set(name, p);
       record('project_created', `project/${name}`);
       return wait({ ...p });
     },
-    updateProject: (name, description) => {
+    updateProject: (name, change) => {
       const blocked = guard();
       if (blocked) return blocked;
       const p = projects.get(name);
       if (!p) return fail(err('NOT_FOUND', `There's no project named ${name}.`, 404));
-      if ([...description].length > RULES.projectDescriptionMax) return validationFailed([{ field: 'description', code: 'TOO_LONG', message: 'Use at most 280 characters.' }]);
-      p.description = description.trim();
+      if (change.description !== undefined) {
+        if ([...change.description].length > RULES.projectDescriptionMax) return validationFailed([{ field: 'description', code: 'TOO_LONG', message: 'Use at most 280 characters.' }]);
+        p.description = change.description.trim();
+      }
+      if (change.live !== undefined) p.live = change.live;
+      if (change.state && change.state !== p.state) {
+        const before = p.state;
+        p.state = change.state;
+        // Only what the change turns off or on goes round again (L3-002 §19.6).
+        for (const o of resourcesIn(name)) if (offIn(o.r.kind, before) !== offIn(o.r.kind, p.state)) reconcile(o, 'updating');
+      }
       record('project_updated', `project/${name}`);
-      return wait({ ...p, resources: resourcesIn(name).length });
+      return wait(shownProject(p));
     },
     deleteProject: (name) => {
       const blocked = guard();
@@ -1625,6 +1694,10 @@ export function createMockApi(options: MockOptions = {}): EnclaveApi {
         return fail(err('IMMUTABLE_FIELD', msg, 422, [{ field: 'spec.source', code: 'IMMUTABLE', message: msg }]));
       }
       const immutable = (field: string, msg: string) => fail(err('IMMUTABLE_FIELD', msg, 422, [{ field, code: 'IMMUTABLE', message: msg }]));
+      if (r.kind === 'bucket') {
+        const place = (x: S3Destination | undefined) => (x ? [x.endpoint, x.region ?? '', x.bucket].join('|') : '');
+        if (place((full as unknown as BucketSpec).external) !== place((r.spec as BucketSpec).external)) return immutable('spec.external', "Where a bucket lives can't change. Create a new bucket instead.");
+      }
       if (r.kind === 'vm') {
         const a = full as unknown as VMSpec;
         const b = r.spec as VMSpec;
@@ -1718,7 +1791,7 @@ export function createMockApi(options: MockOptions = {}): EnclaveApi {
       }
       if (r.kind === 'secret') {
         const users = [...store.values()].filter((o) => o.r.kind === 'app' && (Object.values((o.r.spec as AppSpec).secretEnv ?? {}).includes(r.name)
-          || (o.r.spec as AppSpec).source?.credentialsSecret === r.name));
+          || (o.r.spec as AppSpec).source?.credentialsSecret === r.name || (o.r.spec as AppSpec).imageCredentialsSecret === r.name));
         if (users.length) {
           return fail(err('RESOURCE_IN_USE', `${r.name} is still used. Remove it from these first.`, 409,
             users.map((u) => ({ field: `app/${u.r.name}`, code: 'NOT_ALLOWED' as const, message: `Used by the app ${u.r.name}.` }))));
@@ -1878,6 +1951,20 @@ export function createMockApi(options: MockOptions = {}): EnclaveApi {
       if (!(RULES.runKinds as readonly Kind[]).includes(s.r.kind)) return fail(err('ACTION_NOT_SUPPORTED', `A ${s.r.kind} has no runs.`, 409));
       return wait((s.runs ?? []).map(toRun));
     },
+    undoCopy: (id) => {
+      const blocked = guard();
+      if (blocked) return blocked;
+      const s = store.get(id);
+      if (!s) return notFound();
+      if (!s.r.outputs.previousDataFrom) return fail(err('ACTION_NOT_SUPPORTED', `There's no copy to undo in ${s.r.name}.`, 409));
+      const p = projects.get(s.r.project);
+      if (p?.live) return fail(err('PROJECT_LIVE', `The project ${s.r.project} is the live one, so its data isn't replaced.`, 409));
+      if (p?.state !== 'paused') return fail(err('ACTION_NOT_SUPPORTED', `Pause the project ${s.r.project} first, so nothing uses the data while it is replaced.`, 409));
+      s.r.outputs = Object.fromEntries(Object.entries(s.r.outputs).filter(([k]) => !['previousDataFrom', 'copiedFrom', 'copiedAt'].includes(k)));
+      addEvent(s, 'undo_requested', 'Bringing back its data from before the last copy.');
+      reconcile(s, 'updating');
+      return wait(clone(s.r));
+    },
     restore: (id, req) => {
       const blocked = guard();
       if (blocked) return blocked;
@@ -1899,6 +1986,7 @@ export function createMockApi(options: MockOptions = {}): EnclaveApi {
       if (run.status !== 'succeeded') return fail(err('RUN_NOT_RESTORABLE', 'Only a successful backup run can be restored.', 409));
       if (!run.artifact) return fail(err('RUN_NOT_RESTORABLE', "This run's backup was removed by retention. Choose a newer run.", 409));
       const b = s.r.spec as BackupSpec;
+      if (b.source.controlPlane) return fail(err('ACTION_NOT_SUPPORTED', 'A control plane is restored on a new machine, with: enclave server restore.', 409));
       const kind: Kind = b.source.cache ? 'cache' : b.source.volume ? 'volume' : 'database';
       const srcName = b.source.database ?? b.source.cache ?? b.source.volume ?? '';
       const src = byName(kind, srcName);
@@ -1989,6 +2077,7 @@ export function createMockApi(options: MockOptions = {}): EnclaveApi {
       if (active.length >= max) return fail(err('PREVIEW_LIMIT', `${s.r.name} already has ${active.length} previews, its limit. Delete one, or raise previews.maxActive.`, 409));
       // The parent's spec at ref, one replica, unpublished, without previews, webhooks or volumes (ADR-056).
       const spec: AppSpec = { ...clone(parent), source: { ...parent.source, ref, webhookSecret: undefined, deployOnPush: undefined }, previews: undefined, volumes: undefined,
+        beforeDeploy: undefined, imageCredentialsSecret: undefined, // it would run on the parent's database (BFD-06)
         publish: false, replicas: 1, env: { ...(parent.env ?? {}), ENCLAVE_PREVIEW: nm, ENCLAVE_PREVIEW_REF: ref } };
       const created = insert('app', nm, JSON.parse(JSON.stringify(spec)) as Record<string, unknown>, s.r.id, undefined, s.r.project);
       created.r.outputs = { ...created.r.outputs, ...marks };

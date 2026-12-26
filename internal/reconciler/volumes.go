@@ -89,6 +89,11 @@ func (r *Reconciler) ensureVolume(ctx context.Context, res *domain.Resource, rep
 	} else if from, ok := res.Outputs[OutputRestoredFrom]; ok {
 		out[OutputRestoredFrom] = from
 	}
+	if s.Type == api.VolumeFilesystem {
+		if err := r.keepCopies(ctx, res, engine.EnsureInput{Resource: res, Spec: s}, out, rep); err != nil {
+			return nil, err
+		}
+	}
 	rep.Step("fill", api.StepDone)
 	r.volumeFacts(ctx, res, s, out, true)
 	return out, nil

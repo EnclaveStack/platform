@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/enclavestack/platform/internal/backup"
+	"github.com/enclavestack/platform/internal/buckets"
 	"github.com/enclavestack/platform/internal/domain"
 	"github.com/enclavestack/platform/internal/engine"
 	"github.com/enclavestack/platform/internal/mail"
@@ -59,6 +60,9 @@ type Resources struct {
 	Objects backup.Opener
 	// MachineOnline tells whether a machine takes calls now (moves, L2-010 FAIL-03); nil means every machine.
 	MachineOnline func(machineID string) bool
+	// Copier reads a resource's data for a copy; CopiesDir is where data waits that is copied into one (ADR-066).
+	Copier    Copier
+	CopiesDir string
 }
 
 func notFound() error { return api.NewError(api.CodeNotFound, "That resource doesn't exist.") }
@@ -233,6 +237,15 @@ func (s *Resources) createIn(ctx context.Context, q *store.Queries, p Principal,
 	if err != nil {
 		return nil, nil, err
 	}
+	if isControlPlaneBackup(r) && r.Stack != "" {
+		return nil, nil, api.Validation([]api.FieldError{{Field: "spec.source", Code: api.FieldNotAllowed, Message: "A backup of the control plane can't be part of a stack. Make it on its own."}})
+	}
+	if err := guardControlPlane(ctx, q, p, r); err != nil {
+		return nil, nil, err
+	}
+	if err := protectPassphrases(ctx, q, r, refs); err != nil {
+		return nil, nil, err
+	}
 	if err := insert(ctx, q, r, now, "created", fmt.Sprintf("Created by %s.%s", p.Actor(), o.note)); err != nil {
 		return nil, nil, err
 	}
@@ -270,7 +283,7 @@ func (s *Resources) createIn(ctx context.Context, q *store.Queries, p Principal,
 			return nil, nil, err
 		}
 	}
-	if r.Kind == api.KindBucket {
+	if r.Kind == api.KindBucket && buckets.Outside(r) == nil {
 		// The store's root credentials live in default (ADR-035); every other project gets its own
 		// user, limited to its buckets by the reconciler.
 		for _, proj := range slices.Compact([]string{api.DefaultProject, r.Project}) {
@@ -323,13 +336,13 @@ func (s *Resources) setSpec(r *domain.Resource, spec any) error {
 // checkName refuses a name its kind already uses in the project; bucket names are machine-wide, since the
 // object store has one namespace (ADR-035).
 func (s *Resources) checkName(ctx context.Context, q *store.Queries, r *domain.Resource, field string) error {
-	if r.Kind == api.KindBucket {
+	if r.Kind == api.KindBucket && buckets.Outside(r) == nil {
 		others, err := q.ResourcesNamed(ctx, api.KindBucket, r.Name)
 		if err != nil {
 			return err
 		}
 		for _, o := range others {
-			if o.ProjectName() != r.ProjectName() {
+			if o.ProjectName() != r.ProjectName() && buckets.Outside(o) == nil {
 				msg := fmt.Sprintf("A bucket named %s already exists in another project. Bucket names are shared by the whole machine.", r.Name)
 				return &api.Error{Code: api.CodeNameTaken, Message: msg, Details: []api.FieldError{{Field: field, Code: api.FieldNotAllowed, Message: msg}}}
 			}
@@ -373,7 +386,10 @@ func (s *Resources) Authorize(ctx context.Context, p Principal, id, need string)
 	if err != nil {
 		return err
 	}
-	return p.Require(r.ProjectName(), need)
+	if err := p.Require(r.ProjectName(), need); err != nil {
+		return err
+	}
+	return guardControlPlane(ctx, s.Store.Queries, p, r)
 }
 
 // resolveRefs turns names in a spec into references, failing on unknown names (CP-12): an app's
@@ -425,6 +441,11 @@ func (s *Resources) resolveRefs(ctx context.Context, q *store.Queries, r *domain
 			return nil, err
 		}
 		refs = append(refs, previews...)
+		pull, err := imageCredentialRefs(ctx, q, project, sp.ImageCredentialsSecret)
+		if err != nil {
+			return nil, err
+		}
+		refs = append(refs, pull...)
 		if sp.Source == nil || sp.Source.CredentialsSecret == "" {
 			return refs, nil
 		}
@@ -439,6 +460,15 @@ func (s *Resources) resolveRefs(ctx context.Context, q *store.Queries, r *domain
 		return s.placementRefs(ctx, q, project, sp.Network, sp.Subnet, false)
 	case api.CacheSpec:
 		return s.placementRefs(ctx, q, project, sp.Network, sp.Subnet, false)
+	case api.BucketSpec:
+		if sp.External == nil {
+			return nil, nil
+		}
+		sec, err := live(ctx, q, project, api.KindSecret, sp.External.CredentialsSecret, "spec.external.credentialsSecret")
+		if err != nil {
+			return nil, err
+		}
+		return []store.Ref{{ToID: sec.ID, Field: "spec.external.credentialsSecret"}}, nil
 	case api.BackupSpec:
 		return s.backupRefs(ctx, q, project, sp)
 	case api.JobSpec:
@@ -446,6 +476,11 @@ func (s *Resources) resolveRefs(ctx context.Context, q *store.Queries, r *domain
 		if err != nil {
 			return nil, err
 		}
+		pull, err := imageCredentialRefs(ctx, q, project, sp.ImageCredentialsSecret)
+		if err != nil {
+			return nil, err
+		}
+		refs = append(refs, pull...)
 		if sp.App != "" {
 			app, err := q.GetResourceByName(ctx, project, api.KindApp, sp.App)
 			if errors.Is(err, store.ErrNotFound) || (err == nil && app.Phase == api.PhaseDeleting) {
@@ -549,7 +584,12 @@ func (s *Resources) backupRefs(ctx context.Context, q *store.Queries, project st
 		}
 		refs = append(refs, store.Ref{ToID: res.ID, Field: field})
 	}
-	need(b.Source.Kind(), b.Source.Name(), "spec.source")
+	if !b.Source.ControlPlane {
+		need(b.Source.Kind(), b.Source.Name(), "spec.source")
+	}
+	if b.EncryptionSecret != "" {
+		need(api.KindSecret, b.EncryptionSecret, "spec.encryptionSecret")
+	}
 	if b.Source.Volume != "" { // a disk is copied by snapshots (ADR-059)
 		if v, err := q.GetResourceByName(ctx, project, api.KindVolume, b.Source.Volume); err == nil {
 			var vs api.VolumeSpec
@@ -726,11 +766,17 @@ func (s *Resources) updateIn(ctx context.Context, q *store.Queries, p Principal,
 	if err := s.checkMove(ctx, q, r, before, after); err != nil {
 		return nil, false, err
 	}
+	if err := guardControlPlane(ctx, q, p, r); err != nil {
+		return nil, false, err
+	}
 	refs, err := s.resolveRefs(ctx, q, r, after)
 	if err != nil {
 		return nil, false, err
 	}
 	if err := s.setSpec(r, after); err != nil {
+		return nil, false, err
+	}
+	if err := protectPassphrases(ctx, q, r, refs); err != nil {
 		return nil, false, err
 	}
 	now := s.Now()
@@ -904,6 +950,9 @@ func (s *Resources) Action(ctx context.Context, p Principal, id, action string) 
 			if !ok {
 				return api.NewError(api.CodeActionNotSupported, fmt.Sprintf("A %s can't be %s.", r.Kind, pastTense(action)))
 			}
+			if err := projectOn(r); err != nil {
+				return err
+			}
 			if r.Phase != api.PhaseReady {
 				return api.NewError(api.CodeActionNotSupported, "Wait until it's ready, or use Retry if it failed.")
 			}
@@ -1066,6 +1115,9 @@ func (s *Resources) RunNow(ctx context.Context, p Principal, id string) (api.Run
 		if r.Kind != api.KindJob && r.Kind != api.KindBackup && r.Kind != api.KindFunction {
 			return api.NewError(api.CodeActionNotSupported, fmt.Sprintf("A %s can't be run.", r.Kind))
 		}
+		if err := projectOn(r); err != nil {
+			return err
+		}
 		if r.Phase != api.PhaseReady {
 			return api.NewError(api.CodeActionNotSupported, fmt.Sprintf("Wait until the %s is ready, or use Retry if it failed.", r.Kind))
 		}
@@ -1186,6 +1238,9 @@ func (s *Resources) Restore(ctx context.Context, p Principal, id string, req api
 		return api.Resource{}, err
 	}
 	spec := raw.(api.BackupSpec)
+	if spec.Source.ControlPlane { // a running control plane can't replace itself (CPB-04)
+		return api.Resource{}, api.NewError(api.CodeActionNotSupported, "A control plane is restored on a new machine, with: enclave server restore.")
+	}
 	kind, srcName := spec.Source.Kind(), spec.Source.Name()
 	src, err := s.Store.GetResourceByName(ctx, b.Project, kind, srcName)
 	if err != nil {

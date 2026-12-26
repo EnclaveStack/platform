@@ -256,6 +256,13 @@ func TestOperateMigrationPutsEverythingInDefault(t *testing.T) {
 	if err != nil || app.Project != api.DefaultProject {
 		t.Fatalf("app after migration: %+v %v", app, err)
 	}
+	// 0017: projects made before states existed run, and none is the live one.
+	if p, err := s.GetProject(ctx, api.DefaultProject); err != nil || p.State != api.ProjectRunning || p.Live || p.CopiedFrom != "" || p.CopiedAt != nil {
+		t.Errorf("project after migration: %+v %v", p, err)
+	}
+	if _, err := s.db.Exec(`UPDATE resources SET phase = 'stopped' WHERE id = 'app_1'`); err != nil {
+		t.Errorf("the phase stopped: %v", err)
+	}
 	var refs, events int
 	_ = s.db.QueryRow(`SELECT COUNT(*) FROM resource_refs`).Scan(&refs)
 	_ = s.db.QueryRow(`SELECT COUNT(*) FROM resource_events`).Scan(&events)

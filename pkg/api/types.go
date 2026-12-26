@@ -3,6 +3,8 @@ package api
 import (
 	"bytes"
 	"encoding/json"
+	"net/url"
+	"strings"
 	"time"
 )
 
@@ -78,10 +80,12 @@ const (
 	PhaseUpdating     Phase = "updating"
 	PhaseDeleting     Phase = "deleting"
 	PhaseFailed       Phase = "failed"
+	// PhaseStopped is a resource whose project is paused or stopped (ADR-066): off, with its data kept.
+	PhaseStopped Phase = "stopped"
 )
 
 // Phases lists every phase.
-var Phases = []Phase{PhasePending, PhaseProvisioning, PhaseReady, PhaseUpdating, PhaseDeleting, PhaseFailed}
+var Phases = []Phase{PhasePending, PhaseProvisioning, PhaseReady, PhaseUpdating, PhaseDeleting, PhaseFailed, PhaseStopped}
 
 // InProgress reports whether the reconciler still has work to do for the phase.
 func (p Phase) InProgress() bool {
@@ -158,9 +162,31 @@ type AppSpec struct {
 	BucketAccess []BucketGrant `json:"bucketAccess,omitempty"`
 	// Previews makes an app per pull request (L2-016 PRV-01, ADR-056); source apps only.
 	Previews *Previews `json:"previews,omitempty"`
+	// ImageCredentialsSecret names the secret the image is pulled with (L2-017 REG-01, ADR-062).
+	ImageCredentialsSecret string `json:"imageCredentialsSecret,omitempty"`
+	// BeforeDeploy runs once per new revision, before it starts (L2-017 BFD-01, ADR-063).
+	BeforeDeploy *BeforeDeploy `json:"beforeDeploy,omitempty"`
 	// Placed chooses the machine it runs on (ADR-044).
 	Placed
 }
+
+// BeforeDeploy is a command that must succeed before a new revision starts, such as a database migration
+// (ADR-063). An interrupted deploy runs it again, so it must be safe to run twice.
+type BeforeDeploy struct {
+	Command        []string `json:"command"`
+	TimeoutSeconds int      `json:"timeoutSeconds,omitempty"`
+	// Image is the command's own image; empty means the revision's.
+	Image string `json:"image,omitempty"`
+}
+
+// Cache modes (L2-017 RED-01, ADR-061).
+const (
+	CacheModeCache   = "cache"   // the least recently used keys are evicted at the memory limit
+	CacheModeDurable = "durable" // nothing is evicted; writes are refused at the limit
+)
+
+// CacheModes are the choices of CacheSpec.Mode.
+var CacheModes = []string{CacheModeCache, CacheModeDurable}
 
 // GitSource builds an app from a Git repository and its Dockerfile (ADR-019, L2-005 BLD-01).
 type GitSource struct {
@@ -222,6 +248,7 @@ type CacheSpec struct {
 	Engine       string `json:"engine"`
 	Version      string `json:"version"`
 	MaxMemoryMiB int    `json:"maxMemoryMiB,omitempty"`
+	Mode         string `json:"mode,omitempty"`
 	Network      string `json:"network,omitempty"`
 	Subnet       string `json:"subnet,omitempty"`
 	// Placed chooses the machine it runs on (ADR-044).
@@ -231,6 +258,9 @@ type CacheSpec struct {
 // BucketSpec is the desired state of a bucket.
 type BucketSpec struct {
 	Versioning bool `json:"versioning"`
+	// External makes it stand for a bucket outside EnclaveStack, which is used but never created, configured
+	// or deleted (L2-017 EXB-01, ADR-065).
+	External *S3Destination `json:"external,omitempty"`
 }
 
 // TLS modes for domains (L2-005 DOM-03, DOM-04).
@@ -282,6 +312,9 @@ type JobSpec struct {
 	Subnet  string `json:"subnet,omitempty"`
 	// Volumes mounts filesystem volumes into each run's container (ADR-027).
 	Volumes []VolumeMount `json:"volumes,omitempty"`
+	// ImageCredentialsSecret names the secret a job from an image pulls it with; a job with app uses the
+	// app's (L2-017 REG-04).
+	ImageCredentialsSecret string `json:"imageCredentialsSecret,omitempty"`
 	// BucketAccess gives a job from an image keys of its own for these buckets; a job with app uses the
 	// app's (L2-011 BKA-05).
 	BucketAccess []BucketGrant `json:"bucketAccess,omitempty"`
@@ -289,18 +322,31 @@ type JobSpec struct {
 	Placed
 }
 
-// BackupSource names what a backup copies: exactly one of a database, a cache or a filesystem volume
-// (L2-016 VBK-01).
+// ControlPlaneSource is the name a control plane's backups go under.
+const ControlPlaneSource = "control-plane"
+
+// BackupPassphraseMin is the shortest passphrase that encrypts a backup (L2-017 CPB-02).
+const BackupPassphraseMin = 12
+
+// BackupSource names what a backup copies: exactly one of a database, a cache, a filesystem volume
+// (L2-016 VBK-01) or this control plane (L2-017 CPB-01).
 type BackupSource struct {
 	Database string `json:"database,omitempty"`
 	Cache    string `json:"cache,omitempty"`
 	Volume   string `json:"volume,omitempty"`
+	// ControlPlane copies the database and master key of EnclaveStack itself, always encrypted.
+	ControlPlane bool `json:"controlPlane,omitempty"`
 }
 
 // Name is the source's name, whichever it is.
-func (s BackupSource) Name() string { return s.Database + s.Cache + s.Volume }
+func (s BackupSource) Name() string {
+	if s.ControlPlane {
+		return ControlPlaneSource
+	}
+	return s.Database + s.Cache + s.Volume
+}
 
-// Kind is the kind of the source.
+// Kind is the kind of the source. A control plane isn't a resource: check ControlPlane first.
 func (s BackupSource) Kind() Kind {
 	switch {
 	case s.Database != "":
@@ -319,6 +365,41 @@ type S3Destination struct {
 	CredentialsSecret string `json:"credentialsSecret"`
 }
 
+// Amazon reports whether the endpoint is Amazon S3's own.
+func (d S3Destination) Amazon() bool {
+	h := d.host()
+	return strings.HasSuffix(h, ".amazonaws.com") || strings.HasSuffix(h, ".amazonaws.com.cn")
+}
+
+func (d S3Destination) host() string {
+	u, err := url.Parse(d.Endpoint)
+	if err != nil {
+		return ""
+	}
+	return strings.ToLower(u.Hostname())
+}
+
+// EndpointRegion is the region set, or the one an Amazon endpoint names (s3.<region>.amazonaws.com), or "".
+func (d S3Destination) EndpointRegion() string {
+	if d.Region != "" || !d.Amazon() {
+		return d.Region
+	}
+	h, _, _ := strings.Cut(d.host(), ".amazonaws.com")
+	if r, ok := strings.CutPrefix(strings.TrimPrefix(h, "s3.dualstack."), "s3."); ok || r != h {
+		return r
+	}
+	return ""
+}
+
+// SameStore reports whether two buckets are reached the same way: both on this machine's object store (nil),
+// or both outside with one endpoint, region and credentials secret.
+func SameStore(a, b *S3Destination) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return a.Endpoint == b.Endpoint && a.Region == b.Region && a.CredentialsSecret == b.CredentialsSecret
+}
+
 // BackupDestination is exactly one of a EnclaveStack bucket or external S3.
 type BackupDestination struct {
 	Bucket string         `json:"bucket,omitempty"`
@@ -335,6 +416,9 @@ type BackupSpec struct {
 	Keep           int               `json:"keep,omitempty"`
 	KeepDays       int               `json:"keepDays,omitempty"`
 	TimeoutSeconds int               `json:"timeoutSeconds,omitempty"`
+	// EncryptionSecret names the secret whose value is the passphrase backups are encrypted with; required
+	// for a control plane's (L2-017 CPB-02, CPB-05).
+	EncryptionSecret string `json:"encryptionSecret,omitempty"`
 }
 
 // Restore modes (L2-005 BAK-06, BAK-07).

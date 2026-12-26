@@ -2,13 +2,13 @@ package service
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"strings"
 
 	"github.com/enclavestack/platform/internal/backup"
+	"github.com/enclavestack/platform/internal/buckets"
 	"github.com/enclavestack/platform/internal/domain"
 	"github.com/enclavestack/platform/internal/store"
 	"github.com/enclavestack/platform/pkg/api"
@@ -36,15 +36,11 @@ func (s *Resources) bucketStore(ctx context.Context, id string) (*domain.Resourc
 	if s.Objects == nil {
 		return nil, nil, api.NewError(api.CodeActionNotSupported, "This control plane can't reach its object store.")
 	}
-	raw, err := s.secretOf(ctx, api.DefaultProject, domain.ObjectStoreCredentialsSecret)
+	t, err := buckets.Target(ctx, r, s.secretOf)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, objectStoreError(err)
 	}
-	var keys struct{ AccessKey, SecretKey string }
-	if err := json.Unmarshal([]byte(raw), &keys); err != nil {
-		return nil, nil, fmt.Errorf("object store keys unreadable: %w", err)
-	}
-	st, err := s.Objects.Open(ctx, backup.Target{Endpoint: endpoint, Bucket: r.Name, AccessKey: keys.AccessKey, SecretKey: keys.SecretKey})
+	st, err := s.Objects.Open(ctx, t)
 	if err != nil {
 		return nil, nil, objectStoreError(err)
 	}
@@ -80,7 +76,7 @@ func (s *Resources) ListObjects(ctx context.Context, id, prefix, cursor string, 
 		last = max(last, f)
 	}
 	for _, o := range objects {
-		out.Items = append(out.Items, api.ObjectInfo{Key: o.Key, Size: o.Size, Modified: o.Modified.UTC(), ContentType: backup.ContentType(o.Key)})
+		out.Items = append(out.Items, api.ObjectInfo{Key: o.Key, Size: o.Size, Modified: o.Modified.UTC(), ETag: o.ETag, ContentType: backup.ContentType(o.Key)})
 		last = max(last, o.Key)
 	}
 	if more {

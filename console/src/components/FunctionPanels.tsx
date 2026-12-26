@@ -88,7 +88,7 @@ export function Previews({ app, canEdit }: { app: Resource; canEdit: boolean }) 
   const [ref, setRef] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  usePolling(Boolean(list.data?.some((p) => p.phase !== 'ready' && p.phase !== 'failed')), POLL_MS, list.reload);
+  usePolling(Boolean(list.data?.some((p) => p.phase !== 'ready' && p.phase !== 'failed' && p.phase !== 'stopped')), POLL_MS, list.reload);
 
   async function create(e: FormEvent) {
     e.preventDefault();

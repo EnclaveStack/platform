@@ -115,6 +115,11 @@ func Qualified(project, name string) string {
 	return name + "." + project
 }
 
+// InternalHost is the name a resource answers to on its machine, and its container's name (L3-005 §2).
+func InternalHost(kind api.Kind, project, name string) string {
+	return "es-" + string(kind) + "-" + Qualified(project, name)
+}
+
 // BrokerKey is how the broker knows a queue or topic (ADR-035): the name in "default", "project_name"
 // elsewhere. Names have no underscores, so SplitBrokerKey reverses it.
 func BrokerKey(project, name string) string {
@@ -151,12 +156,14 @@ func NewResourceID(kind api.Kind) string { return NewID(api.IDPrefix[kind]) }
 
 // allowed lists the legal phase transitions (L3-002 §5). Reaching the same phase again is always allowed.
 var allowed = map[api.Phase][]api.Phase{
-	api.PhasePending:      {api.PhaseProvisioning, api.PhaseUpdating, api.PhaseReady, api.PhaseFailed, api.PhaseDeleting},
-	api.PhaseProvisioning: {api.PhaseReady, api.PhaseFailed, api.PhaseUpdating, api.PhaseDeleting},
+	api.PhasePending:      {api.PhaseProvisioning, api.PhaseUpdating, api.PhaseReady, api.PhaseFailed, api.PhaseDeleting, api.PhaseStopped},
+	api.PhaseProvisioning: {api.PhaseReady, api.PhaseFailed, api.PhaseUpdating, api.PhaseDeleting, api.PhaseStopped},
 	// ready → failed: a backup whose runs failed BackupFailureLimit times in a row (L2-005 BAK-09).
-	api.PhaseReady:    {api.PhaseUpdating, api.PhaseProvisioning, api.PhaseDeleting, api.PhaseFailed},
-	api.PhaseUpdating: {api.PhaseReady, api.PhaseFailed, api.PhaseDeleting},
-	api.PhaseFailed:   {api.PhaseProvisioning, api.PhaseUpdating, api.PhaseDeleting},
+	api.PhaseReady:    {api.PhaseUpdating, api.PhaseProvisioning, api.PhaseDeleting, api.PhaseFailed, api.PhaseStopped},
+	api.PhaseUpdating: {api.PhaseReady, api.PhaseFailed, api.PhaseDeleting, api.PhaseStopped},
+	api.PhaseFailed:   {api.PhaseProvisioning, api.PhaseUpdating, api.PhaseDeleting, api.PhaseStopped},
+	// Off with its project, until the project is turned on (ADR-066).
+	api.PhaseStopped:  {api.PhaseUpdating, api.PhaseProvisioning, api.PhaseDeleting},
 	api.PhaseDeleting: {},
 }
 

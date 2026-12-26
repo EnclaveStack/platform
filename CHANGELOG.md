@@ -4,7 +4,51 @@ All notable changes to `platform` are recorded here. Every change — code, docs
 
 ## [Unreleased]
 
+### Added
+- **Bring a product from another cloud, part 1 (2026-12-25, `L2-017`).** The first part of portable environments, each from the console, the CLI and OpenTofu.
+  - **Durable caches** (RED-*, ADR-061). A cache's `mode` is `cache` (the default, as before) or `durable`: nothing is evicted, and writes are refused when it's full. For queues, sessions and locks. CON-89, CLI-65, TF-59.
+  - **Private images** (REG-*, ADR-062). An app, job or function names a secret with `imageCredentialsSecret`: a user name and password for any registry, or AWS keys for Amazon ECR, which get a fresh sign-in for every pull. CON-90, CLI-66, TF-60.
+  - **Before deploy** (BFD-*, ADR-063). An app's `beforeDeploy` command, such as a migration, runs once for each new revision before anything that serves is touched. If it fails, the old revision keeps serving. Previews never run it. CON-91, CLI-67, TF-61.
+  - **PostgreSQL 15** (DBE-01), next to 16 and 17. 16 stays the default.
+  - **Tested:** unit, integration, CLI, console and OpenTofu acceptance tests; Redis, a registry with a password and before-deploy on real Docker; and a run of the built program with a real migration. Pulling from a real Amazon ECR is not tested yet: only against a stand-in for its API.
+
+- **Bring a product from another cloud, part 2 (2026-12-25, `L2-017`).**
+  - **Control-plane backup** (CPB-*, ADR-064). A backup's source can be EnclaveStack itself: its database and master key, always encrypted with a passphrase from a secret, for machine admins only. `enclave server restore` brings it back into an empty folder on a new machine. CON-92, CLI-68, TF-62.
+  - **Encrypted backups.** Any backup can name an `encryptionSecret`; its files are then encrypted with [age](https://age-encryption.org).
+  - **Buckets outside EnclaveStack** (EXB-*, ADR-065). A bucket's `external` names one at AWS S3 or another S3 service. Apps, functions, the file browser and backups use it like any other, and EnclaveStack never creates, changes or deletes it. CON-93, CLI-69, TF-63.
+  - **Tested:** unit, integration, CLI, console and OpenTofu acceptance tests, and an end-to-end run on real Docker that deletes a machine's data and brings its app, secrets, files and database back from S3. The S3 service in it is MinIO; AWS itself is not tested yet.
+
+- **Bring a product from another cloud, part 3: environments (2026-12-25, `L2-017`).** One file describes a product, and one command each brings it up, turns it off, copies its data or moves production (ENV-*, ADR-066).
+  - **The app file and its commands.** `enclave.yaml` holds the resources and what differs per environment, never a secret. `enclave up`, `stop`, `start`, `copy`, `switch` and `envs`; `enclave login --name` and `enclave servers`. CLI-70 – CLI-76. An example is in `examples/environments`.
+  - **Variables can contain a secret** (ENV-10, ADR-067): `$(DB_PASSWORD)` in an app's, job's or function's `env` is filled from its `secretEnv` when it starts, so `DATABASE_URL` needs no secret of its own. In the app file, `${host:database/main}` is another resource's address (ENV-09), and an environment can list `secrets` of its own (ENV-11). `first` names the app that must be ready before the others change, such as the one that migrates the database (ENV-12). `skip` under `copy` keeps a cache or bucket with personal data out of a copy (ENV-13).
+  - **Dumps to and from other databases** (ENV-14): `enclave db dump` and `enclave db load` exchange the engine's own dumps with a database EnclaveStack doesn't run, such as Amazon RDS. A dump that can't be loaded whole changes nothing. Both work while the project is stopped. CLI-75, CLI-76.
+  - **One variable per environment** (ENV-15). An environment's `env` and `secretEnv` go over the common ones variable by variable, and `null` leaves one out; before, naming one meant repeating all.
+  - **Data before going live** (ENV-16). `enclave up ENV --not-live` holds back the live mark, so a new installation can load its old database first.
+  - **A server that stays on** (HOM-01, HOM-02), for serving from a computer at home. `enclave server install` runs it as a service that starts at login, `enclave server uninstall` removes it, and `--keep-awake` keeps the computer from sleeping. CLI-77, CLI-78. The services themselves are only checked by hand, and not yet.
+  - `enclave up` waits for what an earlier, interrupted run was still changing before it says it is done. `--server` takes a name from `enclave login --name`.
+  - **A project can be paused or stopped**, and marked **live**. Resources that are off have the new phase `stopped`; their data, addresses and settings stay, and alerts are quiet about them. Console: **Settings › Projects** (CON-94). OpenTofu: `state` on `enclave_project` (TF-64).
+  - **Checked copies.** `POST /resources/{id}/export`, `PUT /resources/{id}/import` and `POST /resources/{id}/undo-copy` for databases, caches and volumes. Every copy is compared with its source, the earlier data is kept, and PostgreSQL can leave out tables and mask columns. A live project is never copied into (`PROJECT_LIVE`).
+  - **DNS names follow the live environment.** A record that another environment wrote is left alone until this project is live. Route 53 records now carry their owner in a TXT record beside them. Two projects of one server can manage the same zone.
+  - **Data:** migration `0017_environments`.
+  - **Tested:** unit and integration tests, the commands against two servers on the fake engine, copies of PostgreSQL, MySQL, MongoDB, ClickHouse, a cache and a volume on real Docker, an end-to-end run there of `up`, `copy`, `switch`, a failed switch and a switch back, console and OpenTofu acceptance tests. Not tested yet: two real machines, and real Route 53 or Cloudflare.
+
+### Documentation
+
+- **Docs for v0.11 (2026-12-26).** The README's status, roadmap (`L1-002`), architecture (`L3-001`), reliability (`L3-007`), setup (`L4-001`), CI (`L4-002`) and test strategy (`L5-002`) now cover portable environments. `L4-001` named a `make machine2 EDGE=1` that never existed.
+
 ### Fixed
+
+- **A relay serves again about 0.5 s after the home side is back, instead of up to 2 s.** While its health check calls a port down it closes every visitor's connection, and it looked only every 2 s. It now looks every 500 ms while down (ADR-052). Existing relays are replaced once, after the upgrade.
+- **Colima works without setting anything (2026-12-26).** EnclaveStack looked only for Docker Desktop, once, at start. It now uses the first engine that answers, Colima included, and finds one that starts later, which matters for the server as a service. `DOCKER_HOST` still wins.
+- **The sign-in gate starts with Colima on a Mac (2026-12-26).** It took Colima for Docker on Linux and tried to listen on an address the Mac doesn't have, so apps behind the gate couldn't be reached (ADR-053).
+- **The edge machine test** (`make e2e-machines EDGE=1`) failed about one run in three: it didn't allow port 80 to come back after 443, and read the page and the headers from one mixed stream. On failure it now shows the edge proxy's and the relay's logs, and CI runs it on every pull request.
+- **An app that keeps crashing is no longer called ready (2026-12-25).** Between two restarts Docker lists it as running, and a later attempt that looked at that moment skipped the health check. A switch could then move production to an app that didn't work.
+- **MongoDB and ClickHouse backups restore into a new database (2026-12-25).** A database with another name than the backup's came up empty (MongoDB) or failed (ClickHouse). Restoring over the same database always worked.
+- **Volume backups are now cleaned up (2026-12-25).** `keep` and `keepDays` never removed a volume's backups, because their file names weren't recognised, so they piled up.
+- **Restoring a volume's backup from the console works (2026-12-25).** The form treated it as a database.
+- **A TLS database can run on another machine (2026-12-25).** Its certificate was never sent to the other machine's agent, so it always failed there. `TestEnsureInputCrossesWhole` now fails when any part of a deploy isn't sent.
+- **A taken port 80 or 443 is reported with Colima too (2026-12-25).** Docker in Colima can't see what listens on the Mac, so the edge proxy started, reported no problem, and domains never answered. EnclaveStack now checks the ports on the computer itself, for the edge proxy and for a relay on an edge machine.
+- **Containers no longer leave unnamed volumes behind (2026-12-25).** Images that declare a volume, such as `postgres`, left one on the disk for every finished job run and replaced container. They now go with the container. Named volumes, where every resource keeps its data, aren't touched.
 - **The README no longer says pre-release (2026-10-27).** Its *Status: pre-release* badge was fixed text; it is now the latest release, read from GitHub, so it follows every release. The FAQ and `SECURITY.md` say 0.x, before 1.0, instead of pre-release.
 
 ## [0.10.0] — 2026-10-27

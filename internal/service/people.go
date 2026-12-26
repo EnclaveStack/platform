@@ -22,8 +22,10 @@ func projectNotFound(name string) error {
 	return api.NewError(api.CodeNotFound, "There's no project named "+name+".")
 }
 
-func (a *Auth) toAPIProject(p store.Project, counts map[string]int) api.Project {
-	return api.Project{Name: p.Name, Description: p.Description, CreatedAt: p.CreatedAt, Resources: counts[p.Name]}
+func (a *Auth) toAPIProject(ctx context.Context, p store.Project, counts map[string]int) (api.Project, error) {
+	waiting, err := unsettled(ctx, a.Store.Queries, p)
+	return api.Project{Name: p.Name, Description: p.Description, CreatedAt: p.CreatedAt, Resources: counts[p.Name], State: p.State, Live: p.Live,
+		Settled: len(waiting) == 0, Waiting: waiting, CopiedFrom: p.CopiedFrom, CopiedAt: p.CopiedAt}, err
 }
 
 // ListProjects returns the projects the principal can see.
@@ -39,7 +41,11 @@ func (a *Auth) ListProjects(ctx context.Context, p Principal) (api.ProjectList, 
 	out := api.ProjectList{Items: []api.Project{}}
 	for _, row := range rows {
 		if p.RoleIn(row.Name) != "" {
-			out.Items = append(out.Items, a.toAPIProject(row, counts))
+			item, err := a.toAPIProject(ctx, row, counts)
+			if err != nil {
+				return api.ProjectList{}, err
+			}
+			out.Items = append(out.Items, item)
 		}
 	}
 	return out, nil
@@ -71,7 +77,10 @@ func (a *Auth) GetProject(ctx context.Context, p Principal, name string) (api.Pr
 		return api.Project{}, err
 	}
 	counts, err := a.Store.ProjectResourceCounts(ctx)
-	return a.toAPIProject(row, counts), err
+	if err != nil {
+		return api.Project{}, err
+	}
+	return a.toAPIProject(ctx, row, counts)
 }
 
 // CreateProject makes a project (machine admins, PRJ-01).
@@ -83,7 +92,7 @@ func (a *Auth) CreateProject(ctx context.Context, p Principal, req api.CreatePro
 	if errs := api.ValidateProject(req); len(errs) > 0 {
 		return api.Project{}, api.Validation(errs)
 	}
-	row := store.Project{Name: req.Name, Description: req.Description, CreatedAt: a.Now()}
+	row := store.Project{Name: req.Name, Description: req.Description, CreatedAt: a.Now(), State: api.ProjectRunning}
 	err := a.Store.CreateProject(ctx, row)
 	if errors.Is(err, store.ErrConflict) {
 		return api.Project{}, &api.Error{Code: api.CodeNameTaken, Message: "A project named " + req.Name + " already exists.",
@@ -93,10 +102,10 @@ func (a *Auth) CreateProject(ctx context.Context, p Principal, req api.CreatePro
 		return api.Project{}, err
 	}
 	a.audit(ctx, p, "project_created", req.Name, req.Description)
-	return a.toAPIProject(row, nil), nil
+	return a.toAPIProject(ctx, row, nil)
 }
 
-// UpdateProject changes a project's description (its admins).
+// UpdateProject changes a project's description, state, live mark or where its data was copied from (its admins).
 func (a *Auth) UpdateProject(ctx context.Context, p Principal, name string, req api.UpdateProject) (api.Project, error) {
 	if err := p.Require(name, api.RoleAdmin); err != nil {
 		if ae := (*api.Error)(nil); errors.As(err, &ae) && ae.Code == api.CodeNotFound {
@@ -104,18 +113,57 @@ func (a *Auth) UpdateProject(ctx context.Context, p Principal, name string, req 
 		}
 		return api.Project{}, err
 	}
-	req.Description = strings.TrimSpace(req.Description)
+	if req.Description != nil {
+		d := strings.TrimSpace(*req.Description)
+		req.Description = &d
+	}
 	if errs := api.ValidateUpdateProject(req); len(errs) > 0 {
 		return api.Project{}, api.Validation(errs)
 	}
-	err := a.Store.UpdateProjectDescription(ctx, name, req.Description)
+	var changed []string
+	var details []string
+	err := a.Store.WithTx(ctx, func(q *store.Queries) error {
+		row, err := q.GetProject(ctx, name)
+		if err != nil {
+			return err
+		}
+		if req.Description != nil {
+			row.Description = *req.Description
+			details = append(details, row.Description)
+		}
+		if req.Live != nil && row.Live != *req.Live {
+			row.Live = *req.Live
+			details = append(details, map[bool]string{true: "live", false: "no longer live"}[row.Live])
+		}
+		if req.CopiedFrom != nil {
+			now := a.Now()
+			row.CopiedFrom, row.CopiedAt = strings.TrimSpace(*req.CopiedFrom), &now
+			details = append(details, "data copied from "+row.CopiedFrom)
+		}
+		if req.State != nil && row.State != *req.State {
+			before := row.State
+			row.State = *req.State
+			details = append(details, row.State)
+			if changed, err = applyProjectState(ctx, q, a.Now(), p, name, before, row.State); err != nil {
+				return err
+			}
+		} else if req.Live != nil && row.Live && row.State == api.ProjectRunning {
+			if changed, err = claimNames(ctx, q, a.Now(), name); err != nil {
+				return err
+			}
+		}
+		return q.SaveProject(ctx, row)
+	})
 	if errors.Is(err, store.ErrNotFound) {
 		return api.Project{}, projectNotFound(name)
 	}
 	if err != nil {
 		return api.Project{}, err
 	}
-	a.audit(ctx, p, "project_updated", name, req.Description)
+	for _, id := range changed {
+		a.Queue.Enqueue(id)
+	}
+	a.audit(ctx, p, "project_updated", name, strings.Join(details, ", "))
 	return a.GetProject(ctx, p, name)
 }
 

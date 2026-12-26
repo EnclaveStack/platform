@@ -6,9 +6,9 @@
 | Document ID | L3-001-system-architecture-v1 |
 | Layer | L3 — Architecture |
 | Status | Draft |
-| Version | v19 |
+| Version | v20 |
 | Created | 2026-10-20 |
-| Last Updated | 2026-10-25 |
+| Last Updated | 2026-12-26 |
 | Owner | Soupler |
 | Reviewers | Soupler |
 | Copyright | © 2026 Soupler |
@@ -76,6 +76,13 @@ EnclaveStack is **one Go binary** (`enclave`) that is both the control plane (`e
 | Tunnels *(public access)* | `internal/tunnel` (the `Provider` port; `quick`, `tailscale`, `ngrok`, `cloudflare`, `relay`, `custom` and a test provider), `internal/reconciler/tunnels.go`; `es-tunnel-<hash>` connector containers (cloudflared, tailscale, ngrok or a custom image) on the `es-system-tunnel` network; the `public-access` catalogue templates | Remote tunnels, routing rules, run tokens, the addresses providers give, connection state, drift, Cloudflare Access (ADR-051, DAR-043) | Provider HTTP APIs; `internal/dns` for public domains' records; engine through the reconciler | The store, handlers |
 | Relays *(public access)* | `es-relay-<hash>` containers (HAProxy, TCP) on edge machines, run through the engine router | Passing ports 80 and 443 to the edge proxy's relay listeners over the mesh, with PROXY protocol (ADR-052) | Configured only by the reconciler | Certificates, secrets, decrypted traffic |
 | Gate *(public access)* | `internal/gate`, served on the control plane's gate listener (`--gate-listen`) | Gate sessions, the sign-in pages, `/check` for the edge proxy (ADR-053) | The store (sessions, users, roles), `internal/auth` for passwords and throttling | The API's sessions and tokens |
+| Registry sign-in *(v0.11)* | `internal/registry` | Turning a secret into a sign-in for one image pull, Amazon ECR included (ADR-062) | The registry; ECR's API | The store |
+| Outside buckets *(v0.11)* | `internal/buckets`, and the one place that turns a bucket into an address and keys | Buckets at AWS S3 or another S3 service (ADR-065) | The provider's S3 API: listing, reading, writing and deleting files, never the bucket | The engine |
+| Copies *(v0.11)* | `internal/copies` (the stream and its contents), `internal/reconciler/copies.go`, the drivers' `copies.go` | Exporting, importing, comparing, masking and undoing a copy of data (ADR-066) | The engine of the resource; files under the data directory | Another server: the CLI carries the stream |
+| Environments *(v0.11)* | `internal/service/environments.go`, `internal/reconciler/environments.go` | A project's state and live mark; which environment holds a DNS name (ADR-066) | The store, the DNS providers through the reconciler | Other servers |
+| App file *(v0.11)* | `internal/cli` (`appfile.go`, `envs_cmd.go`, `envs_copy.go`, `dump_cmd.go`) | Reading `enclave.yaml`, and `up`, `stop`, `start`, `copy`, `switch`, `envs`, `db dump`, `db load` across servers | The public API only | The store and the engine |
+| Service installer *(v0.11)* | `internal/agent/service.go`, `internal/cli/service_cmd.go` | launchd and systemd units for the server and the agent; keeping the computer awake (HOM-01, HOM-02) | `launchctl`, `systemctl`, `caffeinate`, `systemd-inhibit` | — |
+
 ## 3 · Data ownership
 
 *Reconstructed 2026-10-21 from the code and `L3-005`; the original text of this section was lost (see Version history).*
@@ -89,6 +96,8 @@ EnclaveStack is **one Go binary** (`enclave`) that is both the control plane (`e
 | Containers, volumes, networks, built images | The engine driver | Docker objects labelled `enclave.managed`, `enclave.resource-id` | Found by label, never by name alone; nothing else creates or removes them (`internal/archtest`) |
 | Backup objects | `internal/backup` | A EnclaveStack bucket or external S3 | Restores read them back and verify their SHA-256 first |
 | DNS records | `internal/dns` through the reconciler | The zone's provider | A record is changed or deleted only once EnclaveStack owns it (ADR-023) |
+| Safety copies from before an import | `internal/reconciler` | One file for each resource, on its machine, until the next import | Only `undo-copy` reads them |
+| The app file, `enclave.yaml` | The product's own repository | Read by the CLI at each command; names of secrets, never values | The server never sees the file |
 | CLI credentials | `internal/cli` | `~/.config/enclave/config.json` (0600) | Environment variables override it (`L2-002` CLI-02) |
 | Console preferences (theme) | `console/` | The browser's `localStorage` | Nothing on the server |
 
@@ -104,6 +113,8 @@ EnclaveStack is **one Go binary** (`enclave`) that is both the control plane (`e
 6. **Recovery.** On start, the reconciler resumes every resource still in progress (CP-09). Interrupted app deploys are discarded and started again (ADR-016).
 7. **Delete.** The service refuses while references exist (CP-12); otherwise the reconciler removes the engine objects, then the rows and the resources the deleted one owns.
 8. **Many machines (v0.8).** The reconciler, services and monitor call one `engine.Driver` and `engine.Hypervisor`: the router. The router sends each call to the machine of its resource, through `agent.Remote` over mutual TLS for every machine but the main one. Every 5 s, and after a placed resource's containers change, the mesh sync gives each machine its tunnel peers, address pools and stand-ins. The machines monitor calls each agent every 10 s, marks machines offline, and has apps restarted elsewhere (ADR-042 – ADR-046).
+
+9. **Environments (v0.11).** `enclave up` reads the app file, finds the missing secrets, and applies each resource through the API of that environment's server, in the order they need each other. `enclave copy` pauses the target, streams each export from one server into the other's import, and starts it again; the target compares what arrived with the source. `enclave switch` pauses the live environment first, copies unmasked, moves the live mark, and then stops the old one. If a step before that fails, the old one starts again.
 
 ## 5 · Architecture Decision Records
 
@@ -149,3 +160,4 @@ ADR-001 and ADR-002 are recorded here; ADR-003 onward are in `L3-003`, with thei
 | v17 | 2026-10-22 | Soupler | v0.8 components (planned): agent, engine router, machines, mesh, catalogue; runtime flow 8 (ADR-042 – ADR-048) |
 | v18 | 2026-10-24 | Soupler | §2: tunnels, relays and the gate components (L2-014, ADR-051 – ADR-053) |
 | v19 | 2026-10-25 | Soupler | §2: the release builder and install script (ADR-054) |
+| v20 | 2026-12-26 | Soupler | §2, §3 and flow 9: registry sign-in, outside buckets, copies, environments, the app file and the service installer (`L2-017`, ADR-061 – ADR-067) |

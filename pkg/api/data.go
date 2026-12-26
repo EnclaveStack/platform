@@ -27,7 +27,7 @@ const (
 var (
 	DatabaseEngines        = []string{EnginePostgres, EngineMySQL, EngineMongoDB, EngineClickHouse}
 	DatabaseEngineVersions = map[string][]string{
-		EnginePostgres: {"16", "17"},
+		EnginePostgres: {"15", "16", "17"},
 		EngineMySQL:    {"8.4"},
 		// 7.0 is the default: MongoDB 8 refuses Linux kernels 6.19 – 7.0.13, which Docker Desktop ran in
 		// October 2026 (SERVER-121912).

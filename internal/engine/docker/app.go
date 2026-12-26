@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/docker/docker/api/types/container"
@@ -37,6 +38,7 @@ type revision struct {
 	generation int64
 	replica    int
 	running    bool
+	before     bool // the before-deploy container, which belongs to no revision (ADR-063)
 }
 
 // group is one revision: its replicas, in replica order.
@@ -75,8 +77,14 @@ func (g *group) allRunning() bool {
 	return !slices.ContainsFunc(g.members, func(m revision) bool { return !m.running })
 }
 
-// revisions lists every container of an app, newest revision first, replicas in order.
+// revisions lists the containers of an app's revisions, newest first, replicas in order.
 func (d *Driver) revisions(ctx context.Context, r *domain.Resource) ([]revision, error) {
+	all, err := d.containersOf(ctx, r)
+	return slices.DeleteFunc(all, func(c revision) bool { return c.before }), err
+}
+
+// containersOf lists every container of an app: its revisions' and a before-deploy one (ADR-063).
+func (d *Driver) containersOf(ctx context.Context, r *domain.Resource) ([]revision, error) {
 	lctx, cancel := context.WithTimeout(ctx, stepTimeout)
 	defer cancel()
 	list, err := d.cli.ContainerList(lctx, container.ListOptions{All: true, Filters: filters.NewArgs(filters.Arg("label", LabelResourceID+"="+r.ID))})
@@ -85,7 +93,7 @@ func (d *Driver) revisions(ctx context.Context, r *domain.Resource) ([]revision,
 	}
 	out := make([]revision, 0, len(list))
 	for _, c := range list {
-		rev := revision{running: c.State == "running", replica: 1}
+		rev := revision{running: c.State == "running", replica: 1, before: c.Labels[LabelKind] == kindBeforeDeploy}
 		if len(c.Names) > 0 {
 			rev.name = c.Names[0][1:]
 		}
@@ -179,8 +187,15 @@ func (d *Driver) ensureApp(ctx context.Context, in engine.EnsureInput, report en
 		}
 		report.Step("pull", api.StepDone)
 		report.Step("start", api.StepActive)
-		wasRunning := serving.allRunning()
+		// Docker lists a container that keeps crashing as running between two restarts, so one that restarted, or
+		// that an earlier attempt left behind, is checked again: ready must mean that the health check passed.
+		wasRunning := serving.allRunning() && r.Attempts == 0
 		for _, m := range serving.members {
+			n, err := d.restarts(ctx, m.name)
+			if err != nil {
+				return nil, err
+			}
+			wasRunning = wasRunning && n == 0
 			if !m.running {
 				if err := d.start(ctx, m.name); err != nil {
 					return nil, err
@@ -215,8 +230,18 @@ func (d *Driver) ensureApp(ctx context.Context, in engine.EnsureInput, report en
 	}
 
 	report.Step("pull", api.StepActive)
-	if err := d.ensureImage(ctx, p.image, in.Recreate); err != nil {
+	if err := d.ensurePrivateImage(ctx, p.image, in.Recreate, in.Registry); err != nil {
 		return nil, err
+	}
+	if err := d.beforeDeploy(ctx, in, spec, p, report); err != nil {
+		if !engine.IsPermanent(err) {
+			return nil, err
+		}
+		state := "The app is not running."
+		if serving != nil {
+			state = fmt.Sprintf("Revision %d is still serving.", serving.number)
+		}
+		return nil, engine.Permanent(fmt.Errorf("%s. %s", strings.TrimSuffix(err.Error(), "."), state))
 	}
 	report.Step("pull", api.StepDone)
 

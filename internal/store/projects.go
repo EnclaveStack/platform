@@ -13,6 +13,27 @@ type Project struct {
 	Name        string
 	Description string
 	CreatedAt   time.Time
+	State       string // api.ProjectStates
+	Live        bool
+	CopiedFrom  string
+	CopiedAt    *time.Time
+}
+
+const projectCols = `name, description, created_at, state, live, copied_from, copied_at`
+
+func scanProject(scan func(...any) error) (Project, error) {
+	var p Project
+	var created string
+	var copied sql.NullString
+	if err := scan(&p.Name, &p.Description, &created, &p.State, &p.Live, &p.CopiedFrom, &copied); err != nil {
+		return p, err
+	}
+	p.CreatedAt = parseTS(created)
+	if copied.Valid {
+		at := parseTS(copied.String)
+		p.CopiedAt = &at
+	}
+	return p, nil
 }
 
 // CreateProject inserts a project; a duplicate name returns ErrConflict.
@@ -26,39 +47,39 @@ func (q *Queries) CreateProject(ctx context.Context, p Project) error {
 
 // GetProject returns a project or ErrNotFound.
 func (q *Queries) GetProject(ctx context.Context, name string) (Project, error) {
-	var p Project
-	var created string
-	err := q.q.QueryRowContext(ctx, `SELECT name, description, created_at FROM projects WHERE name = ?`, name).Scan(&p.Name, &p.Description, &created)
+	p, err := scanProject(q.q.QueryRowContext(ctx, `SELECT `+projectCols+` FROM projects WHERE name = ?`, name).Scan)
 	if errors.Is(err, sql.ErrNoRows) {
 		return p, ErrNotFound
 	}
-	p.CreatedAt = parseTS(created)
 	return p, err
 }
 
 // ListProjects returns every project by name.
 func (q *Queries) ListProjects(ctx context.Context) ([]Project, error) {
-	rows, err := q.q.QueryContext(ctx, `SELECT name, description, created_at FROM projects ORDER BY name`)
+	rows, err := q.q.QueryContext(ctx, `SELECT `+projectCols+` FROM projects ORDER BY name`)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	var out []Project
 	for rows.Next() {
-		var p Project
-		var created string
-		if err := rows.Scan(&p.Name, &p.Description, &created); err != nil {
+		p, err := scanProject(rows.Scan)
+		if err != nil {
 			return nil, err
 		}
-		p.CreatedAt = parseTS(created)
 		out = append(out, p)
 	}
 	return out, rows.Err()
 }
 
-// UpdateProjectDescription changes a project's description.
-func (q *Queries) UpdateProjectDescription(ctx context.Context, name, description string) error {
-	res, err := q.q.ExecContext(ctx, `UPDATE projects SET description = ? WHERE name = ?`, description, name)
+// SaveProject changes everything of a project but its name and when it was made.
+func (q *Queries) SaveProject(ctx context.Context, p Project) error {
+	var copied any
+	if p.CopiedAt != nil {
+		copied = ts(*p.CopiedAt)
+	}
+	res, err := q.q.ExecContext(ctx, `UPDATE projects SET description = ?, state = ?, live = ?, copied_from = ?, copied_at = ? WHERE name = ?`,
+		p.Description, p.State, p.Live, p.CopiedFrom, copied, p.Name)
 	if err != nil {
 		return err
 	}

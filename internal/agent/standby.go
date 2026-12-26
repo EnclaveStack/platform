@@ -256,7 +256,31 @@ func restoreCopy(path, wantSHA, dataDir string) (Manifest, error) {
 	if _, err := f.Seek(0, io.SeekStart); err != nil {
 		return Manifest{}, err
 	}
-	gz, err := gzip.NewReader(f)
+	return UnpackCopy(f, dataDir)
+}
+
+// EmptyDataDir refuses a data directory that holds a control plane.
+func EmptyDataDir(dataDir string) error {
+	for _, name := range []string{CopyDatabase, CopyKey} {
+		if _, err := os.Stat(filepath.Join(dataDir, name)); err == nil {
+			return fmt.Errorf("%s already holds a control plane; use an empty data directory", dataDir)
+		}
+	}
+	return nil
+}
+
+// UnpackCopy puts a copy's database and master key into dataDir, once the whole copy is read and its
+// database matches its manifest (ADR-057, ADR-064). It refuses a directory that holds a control plane.
+func UnpackCopy(r io.Reader, dataDir string) (_ Manifest, err error) {
+	if err := EmptyDataDir(dataDir); err != nil {
+		return Manifest{}, err
+	}
+	defer func() {
+		if err != nil {
+			_ = os.Remove(filepath.Join(dataDir, CopyDatabase+".restoring"))
+		}
+	}()
+	gz, err := gzip.NewReader(r)
 	if err != nil {
 		return Manifest{}, err
 	}
@@ -301,7 +325,6 @@ func restoreCopy(path, wantSHA, dataDir string) (Manifest, error) {
 		return Manifest{}, fmt.Errorf("the manifest is unreadable: %w", err)
 	}
 	if len(got[CopyKey]) == 0 || string(got[CopyDatabase]) != m.SHA256 {
-		_ = os.Remove(filepath.Join(dataDir, CopyDatabase+".restoring"))
 		return Manifest{}, errors.New("the copy is incomplete or its database doesn't match its manifest")
 	}
 	if err := os.WriteFile(filepath.Join(dataDir, CopyKey), got[CopyKey], 0o600); err != nil {

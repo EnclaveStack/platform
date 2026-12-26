@@ -123,7 +123,9 @@ func (r *Reconciler) ensurePublicDomain(ctx context.Context, res *domain.Resourc
 		if state, err = r.putDomainRecord(ctx, res, spec.Zone, rec); err != nil {
 			return nil, err
 		}
-		out[OutputRecordOwned], out[OutputRecordZone] = true, spec.Zone
+		if state != RecordHeld {
+			out[OutputRecordOwned], out[OutputRecordZone] = true, spec.Zone
+		}
 	}
 	out[OutputDNSRecord] = map[string]any{"type": rec.Type, "name": rec.FQDN, "value": strings.Join(rec.Values, ","), "state": state}
 	if err := r.cleanupPublic(ctx, res, spec.Tunnel, rec.Type); err != nil { // the old tunnel's leftovers, once the new route works
@@ -238,8 +240,16 @@ func (r *Reconciler) putDomainRecord(ctx context.Context, res *domain.Resource, 
 		return "", dnsError(err)
 	}
 	state := RecordCreated
+	if held, err := r.heldElsewhere(ctx, res, cur); err != nil {
+		return "", err
+	} else if held {
+		if m, _ := res.Outputs[OutputDNSRecord].(map[string]any); m["state"] != RecordHeld {
+			r.event(ctx, res, "record_held", fmt.Sprintf("%s is held by another environment, and moves here when this project is the live one.", rec.FQDN))
+		}
+		return RecordHeld, nil
+	}
 	switch {
-	case cur == nil:
+	case cur == nil, othersRecord(res, cur): // the live project takes the name over
 	case cur.Owner == res.ID || res.Outputs[OutputRecordOwned] == true && recordTypeOf(res) == rec.Type:
 		if dns.SameValues(rec.Type, cur.Values, rec.Values) && cur.Proxied == rec.Proxied && cur.Owner == res.ID {
 			return RecordCreated, nil
@@ -252,6 +262,9 @@ func (r *Reconciler) putDomainRecord(ctx context.Context, res *domain.Resource, 
 	}
 	if err := p.Set(ctx, rec, res.ID); err != nil {
 		return "", dnsError(err)
+	}
+	if othersRecord(res, cur) {
+		r.event(ctx, res, "record_taken", fmt.Sprintf("DNS record %s %s → %s taken over from another environment.", rec.Type, rec.FQDN, strings.Join(rec.Values, ", ")))
 	}
 	if state == RecordCreated && cur == nil {
 		r.event(ctx, res, "record_created", fmt.Sprintf("DNS record %s %s → %s created.", rec.Type, rec.FQDN, strings.Join(rec.Values, ", ")))
@@ -303,7 +316,7 @@ func (r *Reconciler) cleanupPublic(ctx context.Context, res *domain.Resource, ke
 			if err != nil {
 				return err
 			}
-			if err := p.Delete(ctx, spec.Hostname, oldType); err != nil {
+			if err := deleteOwn(ctx, p, res, spec.Hostname, oldType); err != nil {
 				return dnsError(err)
 			}
 			r.event(ctx, res, "record_deleted", fmt.Sprintf("DNS record %s %s deleted.", oldType, spec.Hostname))

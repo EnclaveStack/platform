@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"math/rand/v2"
 	"net/http"
@@ -19,12 +20,14 @@ import (
 
 	"github.com/enclavestack/platform/internal/acme"
 	"github.com/enclavestack/platform/internal/backup"
+	"github.com/enclavestack/platform/internal/buckets"
 	"github.com/enclavestack/platform/internal/build"
 	"github.com/enclavestack/platform/internal/dns"
 	"github.com/enclavestack/platform/internal/domain"
 	"github.com/enclavestack/platform/internal/engine"
 	"github.com/enclavestack/platform/internal/messaging"
 	"github.com/enclavestack/platform/internal/observability"
+	"github.com/enclavestack/platform/internal/registry"
 	"github.com/enclavestack/platform/internal/secretbox"
 	"github.com/enclavestack/platform/internal/store"
 	"github.com/enclavestack/platform/pkg/api"
@@ -37,7 +40,7 @@ const (
 	MaxBackoff         = 5 * time.Minute
 	EngineDownRetry    = 5 * time.Second
 	NoVMsRetry         = 30 * time.Second
-	OperationTimeout   = 30 * time.Minute // pull (10 min) + health budget (≤ 15 min) + switch
+	OperationTimeout   = 60 * time.Minute // pull (10 min) + before-deploy (≤ 30 min) + health budget (≤ 15 min) + switch
 	DefaultPoll        = 2 * time.Second
 	DefaultDrift       = 60 * time.Second
 	DefaultWorkers     = 4
@@ -80,8 +83,10 @@ type Reconciler struct {
 	// SchedulerTick is how often due job occurrences are claimed (DefaultSchedulerTick).
 	SchedulerTick time.Duration
 	// Opener reaches backup destinations (ADR-018); TempDir holds a restore's download while it is verified.
-	Opener  backup.Opener
-	TempDir string
+	Opener backup.Opener
+	// CopyControlPlane writes a consistent copy of the database and the master key (ADR-064).
+	CopyControlPlane func(ctx context.Context, w io.Writer) error
+	TempDir          string
 	// Git reads source apps' repositories (ADR-019); nil disables builds.
 	Git build.Source
 	// DNS opens zones' providers (ADR-023); RecordCheckEvery is how often records are compared with
@@ -95,6 +100,8 @@ type Reconciler struct {
 	// snapshot copies (ADR-028).
 	Hypervisor  engine.Hypervisor
 	SnapshotDir string
+	// CopiesDir holds copies on their way into a resource and the data from before them (ADR-066).
+	CopiesDir string
 	// Broker reaches the message broker as the system user (ADR-029); HTTP delivers webhooks. DeliveryTick
 	// is how often subscriptions are matched with deliverers, TranscodeWatch how often transcoders list
 	// their input folders (DefaultDeliveryTick, DefaultTranscodeWatch).
@@ -293,6 +300,8 @@ func (r *Reconciler) process(ctx context.Context, id string) {
 		switch {
 		case res.Phase == api.PhaseDeleting:
 			opErr = r.delete(opCtx, res, log)
+		case r.off(opCtx, res):
+			opErr = r.stop(opCtx, res, log)
 		case res.RequestedAction == api.ActionRestart:
 			opErr = r.restart(opCtx, res, log)
 		case res.RequestedAction == api.ActionPurge:
@@ -310,6 +319,9 @@ func (r *Reconciler) process(ctx context.Context, id string) {
 			return
 		}
 		r.fail(context.WithoutCancel(ctx), res, opErr, log)
+		if res.Phase == api.PhaseFailed {
+			r.recheckOff(ctx, res, true) // what it served before may still run
+		}
 	}
 }
 
@@ -452,6 +464,12 @@ func (r *Reconciler) ensure(ctx context.Context, res *domain.Resource, log *slog
 		if err != nil {
 			return err
 		}
+	} else if d := buckets.Outside(res); d != nil {
+		var err error
+		outputs, err = r.ensureOutsideBucket(ctx, res, *d, &progress{r: r, ctx: ctx, res: res, gen: gen})
+		if err != nil {
+			return err
+		}
 	} else if isOperateKind(res.Kind) {
 		var err error
 		outputs, err = r.ensureOperate(ctx, res, &progress{r: r, ctx: ctx, res: res, gen: gen})
@@ -523,6 +541,11 @@ func (r *Reconciler) ensure(ctx context.Context, res *domain.Resource, log *slog
 			}
 			outputs[OutputRestoredFrom] = from
 		}
+		if slices.Contains(api.CopyKinds, res.Kind) {
+			if err := r.keepCopies(ctx, res, in, outputs, rep); err != nil {
+				return err
+			}
+		}
 		if res.Kind == api.KindApp {
 			r.afterSourceDeploy(ctx, res, outputs, src, prevImage, log)
 		}
@@ -543,7 +566,7 @@ func (r *Reconciler) ensure(ctx context.Context, res *domain.Resource, log *slog
 	res.Outputs = r.withMachine(ctx, res, outputs)
 	if res.Kind == api.KindApp || res.Kind == api.KindJob || res.Kind == api.KindFunction {
 		if spec, _, err := api.NormalizeSpec(res.Kind, res.Spec); err == nil {
-			res.Outputs = withBucketAccess(res, spec)
+			res.Outputs = r.withBucketAccess(ctx, res, spec)
 		}
 	}
 	if res.Kind == api.KindApp {
@@ -583,6 +606,7 @@ func (r *Reconciler) ensure(ctx context.Context, res *domain.Resource, log *slog
 	}
 	r.event(ctx, res, "ready", "Ready.")
 	r.refreshStack(ctx, res)
+	r.recheckOff(ctx, res, true)
 	if res.Kind == api.KindApp {
 		r.syncLoadBalancersForApp(ctx, res, log)
 	}
@@ -616,19 +640,14 @@ func (r *Reconciler) inputs(ctx context.Context, res *domain.Resource) (engine.E
 	}
 	switch s := spec.(type) {
 	case api.AppSpec:
+		if in.Registry, err = r.registryCredentials(ctx, res.Project, s.ImageCredentialsSecret); err != nil {
+			return in, err
+		}
 		if in.Mounts, err = r.resolveMounts(ctx, res.Project, s.Volumes); err != nil {
 			return in, err
 		}
-		in.Env = map[string]string{}
-		for k, v := range s.Env {
-			in.Env[k] = v
-		}
-		for k, name := range s.SecretEnv {
-			v, err := r.secretValue(ctx, res.Project, name)
-			if err != nil {
-				return in, err
-			}
-			in.Env[k] = v
+		if in.Env, err = r.environment(ctx, res.Project, s.Env, s.SecretEnv); err != nil {
+			return in, err
 		}
 		access, err := r.bucketAccessEnv(ctx, res, s)
 		if err != nil {
@@ -688,6 +707,22 @@ func (r *Reconciler) secretValue(ctx context.Context, project, name string) (str
 		return "", engine.Permanent(fmt.Errorf("the secret %s can't be decrypted with this machine's key", name))
 	}
 	return string(v), nil
+}
+
+// registryCredentials reads an image credentials secret (ADR-062); nil when none is named.
+func (r *Reconciler) registryCredentials(ctx context.Context, project, name string) (*registry.Credentials, error) {
+	if name == "" {
+		return nil, nil
+	}
+	v, err := r.secretValue(ctx, project, name)
+	if err != nil {
+		return nil, err
+	}
+	c, err := registry.Parse(name, v)
+	if err != nil {
+		return nil, engine.Permanent(err)
+	}
+	return c, nil
 }
 
 func (r *Reconciler) objectStore(ctx context.Context) (engine.ObjectStore, error) {
@@ -783,6 +818,8 @@ func (r *Reconciler) delete(ctx context.Context, res *domain.Resource, log *slog
 		if err := r.Hypervisor.DeleteDisk(ctx, res.ID); err != nil {
 			return err
 		}
+	} else if buckets.Outside(res) != nil {
+		log.Info("bucket forgotten; nothing outside was changed")
 	} else if res.Kind != api.KindSecret {
 		var os engine.ObjectStore
 		if res.Kind == api.KindBucket {
@@ -809,6 +846,7 @@ func (r *Reconciler) delete(ctx context.Context, res *domain.Resource, log *slog
 			}
 		}
 	}
+	r.removeCopies(res)
 	err := r.Store.WithTx(ctx, func(q *store.Queries) error {
 		owned, err := q.OwnedBy(ctx, res.ID)
 		if err != nil {
@@ -1026,6 +1064,9 @@ func (r *Reconciler) CheckDrift(ctx context.Context) {
 		}
 		if res.Kind == api.KindTranscoder {
 			continue // runs, not a runtime
+		}
+		if buckets.Outside(res) != nil {
+			continue // its owner pays for each look (EXB-01)
 		}
 		if res.Kind == api.KindDatabase && r.renewDatabaseCert(ctx, res) {
 			continue

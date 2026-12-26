@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/enclavestack/platform/internal/buckets"
 	"github.com/enclavestack/platform/internal/domain"
 	"github.com/enclavestack/platform/internal/engine"
 	"github.com/enclavestack/platform/internal/mail"
@@ -126,6 +127,10 @@ func (s *Resources) cdnRefs(ctx context.Context, q *store.Queries, r *domain.Res
 	origin, err := live(ctx, q, project, kind, name, "spec.origin")
 	if err != nil {
 		return nil, err
+	}
+	if buckets.Outside(origin) != nil {
+		return nil, api.Validation([]api.FieldError{{Field: "spec.origin", Code: api.FieldNotAllowed,
+			Message: "The bucket " + name + " is outside EnclaveStack, and a CDN needs public reads, which are set where the bucket lives."}})
 	}
 	if kind == api.KindApp && c.OriginPort == 0 {
 		var as api.AppSpec

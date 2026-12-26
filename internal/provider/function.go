@@ -33,21 +33,22 @@ type functionModel struct {
 	Name    types.String `tfsdk:"name"`
 	Project types.String `tfsdk:"project"`
 	placementModel
-	Image         types.String       `tfsdk:"image"`
-	Command       types.List         `tfsdk:"command"`
-	Env           types.Map          `tfsdk:"env"`
-	SecretEnv     types.Map          `tfsdk:"secret_env"`
-	MemoryMiB     types.Int64        `tfsdk:"memory_mib"`
-	Timeout       types.Int64        `tfsdk:"timeout_seconds"`
-	Concurrency   types.Int64        `tfsdk:"concurrency"`
-	Triggers      []triggerModel     `tfsdk:"triggers"`
-	Network       types.String       `tfsdk:"network"`
-	Subnet        types.String       `tfsdk:"subnet"`
-	BucketAccess  []bucketGrantModel `tfsdk:"bucket_access"`
-	BucketCreds   types.String       `tfsdk:"bucket_credentials_secret"`
-	NextRunAt     types.String       `tfsdk:"next_run_at"`
-	LastRunStatus types.String       `tfsdk:"last_run_status"`
-	Timeouts      timeouts.Value     `tfsdk:"timeouts"`
+	Image            types.String       `tfsdk:"image"`
+	Command          types.List         `tfsdk:"command"`
+	Env              types.Map          `tfsdk:"env"`
+	SecretEnv        types.Map          `tfsdk:"secret_env"`
+	MemoryMiB        types.Int64        `tfsdk:"memory_mib"`
+	Timeout          types.Int64        `tfsdk:"timeout_seconds"`
+	Concurrency      types.Int64        `tfsdk:"concurrency"`
+	Triggers         []triggerModel     `tfsdk:"triggers"`
+	Network          types.String       `tfsdk:"network"`
+	Subnet           types.String       `tfsdk:"subnet"`
+	BucketAccess     []bucketGrantModel `tfsdk:"bucket_access"`
+	BucketCreds      types.String       `tfsdk:"bucket_credentials_secret"`
+	ImageCredentials types.String       `tfsdk:"image_credentials_secret"`
+	NextRunAt        types.String       `tfsdk:"next_run_at"`
+	LastRunStatus    types.String       `tfsdk:"last_run_status"`
+	Timeouts         timeouts.Value     `tfsdk:"timeouts"`
 }
 
 type functionResource struct{ base }
@@ -98,6 +99,7 @@ func (r *functionResource) Schema(ctx context.Context, _ resource.SchemaRequest,
 			"bucket_credentials_secret": bucketCredentialsAttr(),
 			"next_run_at":               schema.StringAttribute{Computed: true, Description: "When the schedule next runs it (RFC 3339)."},
 			"last_run_status":           schema.StringAttribute{Computed: true, Description: "succeeded, failed, timed_out or skipped."},
+			"image_credentials_secret":  imageCredentialsAttr(""),
 			"timeouts":                  timeoutsAttr(ctx),
 		},
 	}
@@ -107,7 +109,7 @@ func (m *functionModel) spec(ctx context.Context) (api.FunctionSpec, diag.Diagno
 	var diags diag.Diagnostics
 	s := api.FunctionSpec{Image: m.Image.ValueString(), MemoryMiB: int(m.MemoryMiB.ValueInt64()), TimeoutSeconds: int(m.Timeout.ValueInt64()),
 		Concurrency: int(m.Concurrency.ValueInt64()), Network: m.Network.ValueString(), Subnet: m.Subnet.ValueString(), BucketAccess: grantsOf(m.BucketAccess),
-		Placed: m.placed()}
+		Placed: m.placed(), ImageCredentialsSecret: m.ImageCredentials.ValueString()}
 	for _, t := range m.Triggers {
 		s.Triggers = append(s.Triggers, api.FunctionTrigger{Schedule: t.Schedule.ValueString(), TimeZone: t.TimeZone.ValueString(), Queue: t.Queue.ValueString(),
 			Bucket: t.Bucket.ValueString(), Prefix: t.Prefix.ValueString()})
@@ -140,6 +142,7 @@ func (m *functionModel) fill(r api.Resource) {
 	}
 	m.Network, m.Subnet = strOrNull(s.Network), strOrNull(s.Subnet)
 	m.BucketAccess, m.BucketCreds = grantModels(s.BucketAccess), credentialsSecretOf(r)
+	m.ImageCredentials = strOrNull(s.ImageCredentialsSecret)
 	m.NextRunAt, m.LastRunStatus = outString(r, "nextRunAt"), outString(r, "lastRunStatus")
 }
 
@@ -200,7 +203,8 @@ func (r *functionResource) Update(ctx context.Context, req resource.UpdateReques
 	}
 	patch := map[string]any{"image": s.Image, "command": nilIfEmpty(s.Command), "env": nilIfEmptyMap(s.Env), "secretEnv": nilIfEmptyMap(s.SecretEnv),
 		"memoryMiB": s.MemoryMiB, "timeoutSeconds": s.TimeoutSeconds, "concurrency": s.Concurrency, "triggers": triggers,
-		"network": nilIfEmptyString(s.Network), "subnet": nilIfEmptyString(s.Subnet), "bucketAccess": nilIfNoGrants(s.BucketAccess)}
+		"network": nilIfEmptyString(s.Network), "subnet": nilIfEmptyString(s.Subnet), "bucketAccess": nilIfNoGrants(s.BucketAccess),
+		"imageCredentialsSecret": nilIfEmptyString(s.ImageCredentialsSecret)}
 	maps.Copy(patch, plan.machinePatch(&state.placementModel))
 	res, err := r.updateAndWait(ctx, state.ID.ValueString(), patch, timeout)
 	if err != nil {
