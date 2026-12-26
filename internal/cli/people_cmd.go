@@ -76,22 +76,31 @@ func (a *app) projectCmd() *cobra.Command {
 			if a.output == "json" {
 				return a.json(p)
 			}
-			a.table([]string{"FIELD", "VALUE"}, [][]string{{"Name", p.Name}, {"Description", p.Description}, {"Resources", strconv.Itoa(p.Resources)}, {"Created", ago(&p.CreatedAt)}})
+			a.table([]string{"FIELD", "VALUE"}, [][]string{{"Name", p.Name}, {"Description", p.Description}, {"Resources", strconv.Itoa(p.Resources)},
+				{"Network", map[bool]string{true: "its own", false: "shared with other projects"}[p.Isolated]}, {"Live", map[bool]string{true: "yes", false: "no"}[p.Live]}, {"Created", ago(&p.CreatedAt)}})
 			return nil
 		},
 	}
 	var newDescription string
+	var live bool
 	update := &cobra.Command{
-		Use: "update NAME --description D", Short: "Change a project's description (its admins)", Args: cobra.ExactArgs(1),
+		Use: "update NAME", Short: "Change a project's description or live mark (its admins)", Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if !cmd.Flags().Changed("description") {
-				return usagef("pass --description")
+			var change api.UpdateProject
+			if cmd.Flags().Changed("description") {
+				change.Description = &newDescription
+			}
+			if cmd.Flags().Changed("live") {
+				change.Live = &live
+			}
+			if change == (api.UpdateProject{}) {
+				return usagef("pass --description or --live")
 			}
 			c, err := a.client()
 			if err != nil {
 				return err
 			}
-			p, err := c.UpdateProject(cmd.Context(), args[0], api.UpdateProject{Description: &newDescription})
+			p, err := c.UpdateProject(cmd.Context(), args[0], change)
 			if err != nil {
 				return err
 			}
@@ -103,6 +112,7 @@ func (a *app) projectCmd() *cobra.Command {
 		},
 	}
 	update.Flags().StringVar(&newDescription, "description", "", "what the project is for")
+	update.Flags().BoolVar(&live, "live", false, "it holds the real data: nothing is copied over it, and its data can't be deleted (--live=false takes the mark away)")
 	var yes bool
 	del := &cobra.Command{
 		Use: "delete NAME", Short: "Delete an empty project (machine admins)", Args: cobra.ExactArgs(1),

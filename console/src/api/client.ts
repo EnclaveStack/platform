@@ -95,7 +95,7 @@ export interface EnclaveApi {
   /** Fields present in `patch` replace the stored ones; `null` clears a field. */
   updateResource(id: string, patch: Record<string, unknown>, ifMatch: number): Promise<Resource>;
   deleteResource(id: string, ifMatch?: number): Promise<Resource>;
-  action(id: string, action: 'restart' | 'redeploy' | 'reconcile' | 'start' | 'stop' | 'purge' | 'refresh'): Promise<Resource>;
+  action(id: string, action: 'restart' | 'redeploy' | 'reconcile' | 'start' | 'stop' | 'purge' | 'refresh' | 'start-empty'): Promise<Resource>;
   getEvents(id: string): Promise<Event[]>;
   /** Container output, or with `build` a source app's latest build log. */
   getLogs(id: string, tail?: number, build?: boolean): Promise<LogLine[]>;

@@ -9,6 +9,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/boolplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringdefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
@@ -29,6 +30,7 @@ type projectModel struct {
 	Name        types.String `tfsdk:"name"`
 	Description types.String `tfsdk:"description"`
 	State       types.String `tfsdk:"state"`
+	Isolated    types.Bool   `tfsdk:"isolated"`
 }
 
 type projectResource struct{ base }
@@ -54,13 +56,15 @@ func (r *projectResource) Schema(_ context.Context, _ resource.SchemaRequest, re
 			"state": schema.StringAttribute{Optional: true, Computed: true,
 				Description: "running, paused (its programs are off) or stopped (its databases too; data is kept). Leave it out to keep what enclave stop, start and switch set.",
 				Validators:  []validator.String{stringvalidator.OneOf(api.ProjectStates...)}, PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()}},
+			"isolated": schema.BoolAttribute{Computed: true, Description: "Whether it has a network of its own. Projects made before 0.11.0 share one.",
+				PlanModifiers: []planmodifier.Bool{boolplanmodifier.UseStateForUnknown()}},
 		},
 	}
 }
 
 func (m *projectModel) fill(p api.Project) {
 	m.ID, m.Name, m.Description = types.StringValue(p.Name), types.StringValue(p.Name), types.StringValue(p.Description)
-	m.State = types.StringValue(p.State)
+	m.State, m.Isolated = types.StringValue(p.State), types.BoolValue(p.Isolated)
 }
 
 // change sends an update and waits until everything in the project has followed it.

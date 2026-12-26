@@ -62,7 +62,7 @@ export type FieldCode = (typeof FIELD_CODES)[number];
 export const ID_PREFIX: Record<Kind, string> = {"alert":"alrt","app":"app","backup":"bak","bucket":"bkt","cache":"cache","cdn":"cdn","channel":"chan","dashboard":"dash","database":"db","domain":"dom","email":"mail","firewall":"fw","function":"fn","job":"job","loadbalancer":"lb","logexport":"logx","network":"net","queue":"q","record":"rec","search":"srch","secret":"sec","secretstore":"sst","snapshot":"snap","stack":"stk","topic":"tpc","transcoder":"tc","tunnel":"tun","vm":"vm","volume":"vol","zone":"zone"};
 export const STEP_NAMES: Record<Kind, readonly string[]> = {"alert":["check"],"app":["pull","start","health","switch"],"backup":["check","schedule"],"bucket":["objectstore","bucket"],"cache":["pull","create","start","healthy"],"cdn":["pull","cache","edge","certificate"],"channel":["check"],"dashboard":["check"],"database":["pull","create","start","healthy"],"domain":["edge","route","certificate"],"email":["pull","create","start","healthy"],"firewall":["resolve","apply"],"function":["check","ready"],"job":["schedule"],"loadbalancer":["pull","configure","start","healthy"],"logexport":["check","start"],"network":["network","attach"],"queue":["broker","queue"],"record":["zone","record"],"search":["pull","create","start","healthy"],"secret":["store"],"secretstore":["credentials","connect"],"snapshot":["source","copy"],"stack":["members"],"topic":["broker","topic","subscriptions"],"transcoder":["check","watch"],"tunnel":["check","connector","address"],"vm":["image","disk","network","boot"],"volume":["create","fill"],"zone":["credentials","zone"]};
 
-export const ACTIONS = ["restart","redeploy","reconcile","run","restore","start","stop","purge","test","refresh"] as const;
+export const ACTIONS = ["restart","redeploy","reconcile","run","restore","start","stop","purge","test","refresh","start-empty"] as const;
 export const HEADERS = { requestId: "X-Request-Id", idempotencyKey: "Idempotency-Key", csrf: "X-Enclave-CSRF", objectTagPrefix: "X-Enclave-Tag-" } as const;
 
 /** Validation rules (L3-002 §4) — the same numbers and patterns the server enforces. */
@@ -82,6 +82,8 @@ export const RULES = {
   appMemoryMin: 64,
   appMemoryMax: 16384,
   appMemoryDefault: 256,
+  cpusMin: 0.1,
+  cpusMax: 64,
   cacheMemoryMin: 64,
   cacheMemoryMax: 4096,
   cacheMemoryDefault: 256,

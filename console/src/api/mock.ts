@@ -108,6 +108,8 @@ export interface MockOptions {
 }
 
 interface Stored {
+  /** Its data was lost, and it may be made again without (L2-018 DAT-03). */
+  startedEmpty?: boolean;
   r: Resource;
   secret?: string;
   events: Event[];
@@ -188,8 +190,11 @@ function withoutSecret(t: Token & { secret: string }): Token {
   return { id: t.id, name: t.name, prefix: t.prefix, scope: t.scope, role: t.role, projects: t.projects, userEmail: t.userEmail, createdAt: t.createdAt, lastUsedAt: t.lastUsedAt, expiresAt: t.expiresAt };
 }
 
+/** As pkg/api Kind.KeepsData: a kind with data of its own on its machine. */
+const KEEPS_DATA: readonly Kind[] = ['database', 'cache', 'search', 'volume', 'bucket'];
+
 /** A new project's state (L3-002 §19.6). */
-const FRESH = { state: 'running' as ProjectState, live: false, settled: true, waiting: [] as string[] };
+const FRESH = { state: 'running' as ProjectState, live: false, settled: true, waiting: [] as string[], isolated: true };
 
 export function createMockApi(options: MockOptions = {}): EnclaveApi {
   const latency = options.latencyMs ?? 120;
@@ -198,7 +203,7 @@ export function createMockApi(options: MockOptions = {}): EnclaveApi {
   const store = new Map<string, Stored>();
   const tokens: (Token & { secret: string })[] = [];
   // v0.7: projects, the people invited to this machine, and the audit log (L3-002 §10).
-  const projects = new Map<string, Project>([[RULES.defaultProject, { name: RULES.defaultProject, description: 'Everything made before projects existed, and anything made without a project.', createdAt: new Date().toISOString(), resources: 0, ...FRESH }]]);
+  const projects = new Map<string, Project>([[RULES.defaultProject, { name: RULES.defaultProject, description: 'Everything made before projects existed, and anything made without a project.', createdAt: new Date().toISOString(), resources: 0, ...FRESH, isolated: false }]]);
   const people: (UserSummary & { code?: string; password?: string })[] = [];
   const audit: AuditEntry[] = [];
   const incidents = new Map<string, Incident[]>();
@@ -559,6 +564,12 @@ export function createMockApi(options: MockOptions = {}): EnclaveApi {
       if (r.status.phase === 'deleting') return;
       const prev = r.status.steps[i - 1];
       if (prev) prev.state = 'done';
+      if (r.name.startsWith('lost-') && i === 1 && KEEPS_DATA.includes(r.kind) && !s.startedEmpty) { // its data is gone (L2-018 DAT-02)
+        r.outputs = { ...r.outputs, dataGone: true };
+        r.status = { ...r.status, phase: 'failed', message: `The data of the ${r.kind} ${r.name} is gone from this machine: its Docker volume was deleted outside EnclaveStack. It wasn't started empty. If you have a backup, restore it into a new ${r.kind}. To go on without the data: enclave start-empty ${r.kind} ${r.name}`, lastTransitionAt: now() };
+        addEvent(s, 'failed', r.status.message);
+        return;
+      }
       if (r.name.startsWith('fail-') && i === 1) {
         const step = r.status.steps[0];
         if (step) step.state = 'failed';
@@ -1753,6 +1764,10 @@ export function createMockApi(options: MockOptions = {}): EnclaveApi {
       }
       const inStack = partOfStack(r);
       if (inStack) return inStack;
+      const held = isPreview(r) ? undefined : (r.kind === 'stack' ? membersOf(r.id).map((m) => m.r) : [r]).find((x) => KEEPS_DATA.includes(x.kind) && !(x.spec as BucketSpec).external);
+      if (held && projects.get(r.project)?.live) {
+        return fail(err('PROJECT_LIVE', `The project ${r.project} is live, so the ${held.kind} ${held.name} and its data can't be deleted. If you really want to, take the live mark away first: enclave project update ${r.project} --live=false`, 409));
+      }
       if (r.kind === 'stack') {
         for (const m of membersOf(r.id)) removeNow(m);
         removeNow(s);
@@ -1819,6 +1834,14 @@ export function createMockApi(options: MockOptions = {}): EnclaveApi {
       if (action === 'reconcile') {
         addEvent(s, 'action_reconcile', 'Reconcile requested.');
         reconcile(s, r.status.observedGeneration > 0 ? 'updating' : 'provisioning');
+        return wait(clone(r));
+      }
+      if (action === 'start-empty') {
+        if (r.outputs.dataGone !== true || r.status.phase !== 'failed') return fail(err('ACTION_NOT_SUPPORTED', 'This is only for a resource that failed because its data is gone.', 409));
+        s.startedEmpty = true;
+        r.outputs = Object.fromEntries(Object.entries(r.outputs).filter(([k]) => k !== 'dataGone'));
+        addEvent(s, 'action_start-empty', 'Start empty requested.');
+        reconcile(s, 'updating');
         return wait(clone(r));
       }
       if (action === 'refresh') {

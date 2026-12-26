@@ -15,6 +15,7 @@ import { useDomainPublic, useTunnelForm } from '../components/PublicAccessFields
 import { useProject } from '../lib/project';
 import { hasInternet, PlacementFields, RuleEditor, ruleRows, rulesOf, TargetChecklist, TargetEditor, targetRows, targetsOf, type RuleRow, type TargetRow } from '../components/NetworkingFields';
 import { fromRows, KeyValueEditor, toRows, type Row } from '../components/KeyValueEditor';
+import { CPUField, limitsFrom, limitsOf, PermissionsField } from '../components/LimitFields';
 import { inSentence, sectionByKind } from '../lib/sections';
 import { useLoad } from '../lib/useLoad';
 import { describeSchedule, nextRuns } from '../lib/schedule';
@@ -154,6 +155,7 @@ export function ResourceForm({ kind, existing, onDone, onReload, initialApp, ini
   const [port, setPort] = useState(spec.port ? String(spec.port) : '');
   const [publish, setPublish] = useState(spec.publish ?? false);
   const [memory, setMemory] = useState(String(spec.memoryMiB ?? (kind === 'function' ? RULES.functionMemoryDefault : RULES.appMemoryDefault)));
+  const [limits, setLimits] = useState(limitsFrom(kind === 'function' ? fnSpec : spec));
   const [command, setCommand] = useState((spec.command ?? []).join('\n'));
   const [env, setEnv] = useState<Row[]>(toRows(spec.env));
   const [secretEnv, setSecretEnv] = useState<Row[]>(toRows(spec.secretEnv));
@@ -333,7 +335,7 @@ export function ResourceForm({ kind, existing, onDone, onReload, initialApp, ini
       case 'snapshot':
         return { source: snapSource };
       case 'app': {
-        const s: AppSpec = { publish, memoryMiB: Number(memory) || 0 };
+        const s: AppSpec = { publish, memoryMiB: Number(memory) || 0, ...limitsOf(limits) };
         if (deployFrom === 'image') s.image = image.trim();
         else {
           s.source = { git: gitUrl.trim(), ref: gitRef.trim(), dockerfile: gitDockerfile.trim() || RULES.gitDockerfileDefault, context: gitContext.trim() || RULES.gitContextDefault };
@@ -380,7 +382,7 @@ export function ResourceForm({ kind, existing, onDone, onReload, initialApp, ini
       case 'database':
         return placed({ engine: dbEngine, version, ...(dbTls ? { tls: true } : {}), ...(dbTls && dbExposed ? { exposed: true } : {}), ...(dbInit.trim() ? { initScript: dbInit } : {}) });
       case 'function': {
-        const f: FunctionSpec = { image: fnImage.trim(), memoryMiB: Number(memory) || 0, timeoutSeconds: Number(fnTimeout) || 0, concurrency: Number(fnConcurrency) || 0 };
+        const f: FunctionSpec = { image: fnImage.trim(), memoryMiB: Number(memory) || 0, ...limitsOf(limits), timeoutSeconds: Number(fnTimeout) || 0, concurrency: Number(fnConcurrency) || 0 };
         const cmd = command.split('\n').map((c) => c.trim()).filter(Boolean);
         if (cmd.length) f.command = cmd;
         const e = fromRows(env);
@@ -410,7 +412,7 @@ export function ResourceForm({ kind, existing, onDone, onReload, initialApp, ini
       case 'secretstore':
         return operate.build();
       case 'job': {
-        const j: JobSpec = { schedule: schedule.trim(), timeoutSeconds: Number(jobTimeout) || 0, overlap, memoryMiB: Number(memory) || 0 };
+        const j: JobSpec = { schedule: schedule.trim(), timeoutSeconds: Number(jobTimeout) || 0, overlap, memoryMiB: Number(memory) || 0, ...limitsOf(limits) };
         if (timeZone.trim()) j.timeZone = timeZone.trim();
         if (runWith === 'app') j.app = jobApp;
         else {
@@ -695,7 +697,9 @@ export function ResourceForm({ kind, existing, onDone, onReload, initialApp, ini
               <Input id="f-memory" inputMode="numeric" value={memory} onChange={(e) => setMemory(e.target.value)} onBlur={onBlur}
                 aria-invalid={Boolean(err('spec.memoryMiB'))} aria-describedby={describedBy('f-memory', err('spec.memoryMiB'), true)} />
             </Field>
+            <CPUField value={limits} onChange={setLimits} onBlur={onBlur} error={err('spec.cpus')} />
           </FormRow>
+          <PermissionsField value={limits} onChange={setLimits} />
           {network && !hasInternet(networks, network) ? (
             <Text size="sm" tone="muted">The network {network} has no internet access, so the app can't publish a host port. Use a domain or a published load balancer.</Text>
           ) : (
@@ -841,7 +845,9 @@ export function ResourceForm({ kind, existing, onDone, onReload, initialApp, ini
             <Field id="f-memory" label="Memory (MiB)" hint={`${RULES.appMemoryMin}–${RULES.functionMemoryMax}`} error={err('spec.memoryMiB')}>
               <Input id="f-memory" inputMode="numeric" value={memory} onChange={(e) => setMemory(e.target.value)} onBlur={onBlur} />
             </Field>
+            <CPUField value={limits} onChange={setLimits} onBlur={onBlur} error={err('spec.cpus')} />
           </FormRow>
+          <PermissionsField value={limits} onChange={setLimits} />
           <KeyValueEditor idPrefix="f-env" label="Environment variables" rows={env} onChange={setEnv} errors={errors} errorField={(k) => `spec.env.${k}`}
             addLabel="Add variable" emptyHint="Plain values each run receives. $(NAME) is filled with the secret variable NAME. Names starting with ENCLAVE_ are set by EnclaveStack." />
           <KeyValueEditor idPrefix="f-senv" label="Secret environment variables" rows={secretEnv} onChange={setSecretEnv} options={secretNames} errors={errors}
@@ -961,7 +967,9 @@ export function ResourceForm({ kind, existing, onDone, onReload, initialApp, ini
             <Field id="f-memory" label="Memory (MiB)" hint={`${RULES.appMemoryMin}–${RULES.appMemoryMax}`} error={err('spec.memoryMiB')}>
               <Input id="f-memory" inputMode="numeric" value={memory} onChange={(e) => setMemory(e.target.value)} onBlur={onBlur} />
             </Field>
+            <CPUField value={limits} onChange={setLimits} onBlur={onBlur} error={err('spec.cpus')} />
           </FormRow>
+          <PermissionsField value={limits} onChange={setLimits} />
           <KeyValueEditor idPrefix="f-env" label="Environment variables" rows={env} onChange={setEnv} errors={errors} errorField={(k) => `spec.env.${k}`}
             addLabel="Add variable" emptyHint={runWith === 'app' ? "The app's variables apply; these override them." : 'Plain values the run receives. $(NAME) is filled with the secret variable NAME.'} />
           <PlacementFields networks={networks} network={runWith === 'app' ? '' : network} subnet={subnet} errors={errors}

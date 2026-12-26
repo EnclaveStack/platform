@@ -42,6 +42,7 @@ Registry of every artifact in layer **L2 — Product Requirements** (personas, P
 | L2-015-connections-prd-v1 | Connections PRD | Draft | v1 | Soupler | 2026-10-25 |
 | L2-016-v0-10-close-the-roadmap-prd-v1 | v0.10 "Close the Roadmap" PRD | Draft | v1 | Soupler | 2026-10-26 |
 | L2-017-portable-environments-prd-v1 | Portable Environments PRD | Draft | v2 | Soupler | 2026-12-26 |
+| L2-018-isolation-and-data-protection-prd-v1 | Isolation and Data Protection PRD | Draft | v1 | Soupler | 2026-12-26 |
 
 ## Version history
 

@@ -6,7 +6,7 @@
 | Document ID | L3-003-architecture-decision-records-v1 |
 | Layer | L3 — Architecture |
 | Status | Draft |
-| Version | v23 |
+| Version | v24 |
 | Created | 2026-10-20 |
 | Last Updated | 2026-12-26 |
 | Owner | Soupler |
@@ -991,6 +991,44 @@ The decisions that shape how EnclaveStack works, numbered after ADR-001 and ADR-
 - **Alternatives**: a second managed secret with the whole address fits one format, and products differ (`postgres://`, `jdbc:`, a query string). A template field on secrets is one more thing to learn, and hides which password it follows.
 - **Consequences**: an existing `env` value with `$(KEY)`, where `KEY` is in the same resource's `secretEnv`, changes meaning; `$$(KEY)` keeps the text. The secret also shows in the container's environment, as `secretEnv` always did.
 
+## ADR-068 — Each new project has a network of its own
+- **Status**: Accepted — 2026-12-26, `L2-018` ISO-01 – ISO-07
+- **Context**: every resource without a `network` joined one engine network, whatever its project. Projects separate names, secrets and people, so users expect them to separate traffic too.
+- **Decision**:
+  - The table `project_networks` has a row for every project made from now on, with its range. A resource there without a `network` is placed in the engine network `es-net-_project.<project>`. No resource can have that name, because names can't contain an underscore.
+  - It is an ordinary managed network to the drivers, the mesh and the system services. The drivers needed no change, and an agent of the same version makes it as any other.
+  - The control plane picks a /22 from 10.200.0.0/14 that overlaps no other EnclaveStack network. If the engine refuses the range, it tries the next.
+  - It is made when the first resource is placed, repaired by the drift check, and removed by it once the project is gone.
+- **Alternatives**: a visible network resource per project would count in lists, block deleting the project, and appear as unknown to OpenTofu. Firewall rules between projects on one network depend on rules being loaded in time.
+- **Consequences**: an app that reached another project's resource by its private name can't any more when either project is new. `default` and older projects still share one network. On a Mac, containers can reach ports published on the Mac's own loopback address through Docker Desktop's or Colima's host address; there, passwords are what protects a published database.
+
+## ADR-069 — Limits and permissions of containers
+- **Status**: Accepted — 2026-12-26, `L2-018` LIM-01 – LIM-07
+- **Context**: containers had a memory limit only.
+- **Decision**:
+  - `cpus` is a hard limit per container, and unset by default: a fixed default would waste an idle machine. Fairness comes from weights: 1024 for apps, 2048 for data and system services. The driver lowers a limit above the engine's processors to what it has, because Docker refuses it.
+  - At most 2,048 processes for apps, jobs and functions, and 8,192 for data services, which use many threads. These aren't settings.
+  - Every container has `no-new-privileges`, and loses `NET_RAW`, `MKNOD`, `SETFCAP` and `SETPCAP`. `CHOWN`, `SETUID`, `SETGID` and the others stay, because the official images start as root and change user.
+  - `dockerPermissions` gives an app, job or function Docker's defaults back. It never gives more than those.
+- **Consequences**: `sudo` and other set-user-ID programs fail in a container without the setting. A new container gets all this; a running one keeps what it has until its next deploy.
+
+## ADR-070 — A keeper holds every volume
+- **Status**: Accepted — 2026-12-26, `L2-018` DAT-01
+- **Context**: measured on Docker 29.5: `docker system prune --all` removes stopped containers and keeps volumes; `docker volume prune --all` removes every volume that no container uses. Run one after the other while a project is stopped, they delete its databases.
+- **Decision**: `es-system-keeper-<hash>`, an idle container, mounts every EnclaveStack volume of its machine read-only. A volume of a running container is never pruned. It has no network, no capabilities, a read-only root and an unprivileged user. Mounts are fixed when a container is made, so a change makes the new keeper first and removes the old one after it. To delete a volume, the driver first replaces the keeper by one without it. The same clean-up removes images nothing uses, so the driver asks Docker for its own helper images (firewall, mesh, VM link) every time and builds a missing one again, and an app from Git is built again from the commit it served.
+- **Alternatives**: a stopped container is removed by the first command. Host folders in place of volumes are slow on a Mac and need host mounts, which `L3-006` §2 rules out. Warning in the documentation protects nobody.
+- **Consequences**: one more container of about 0.5 MB. `docker volume rm` answers "volume is in use". Removing containers by force and then the volumes still deletes them.
+
+## ADR-071 — Data that disappeared is not replaced by nothing
+- **Status**: Accepted — 2026-12-26, `L2-018` DAT-02 – DAT-05
+- **Context**: the drift check restores a missing runtime. For a database without its volume that meant a new, empty one with the phase `ready`.
+- **Decision**:
+  - The table `kept_data` names the resources that have been ready with data on their machine. For these the reconciler sets `EnsureInput.HasData`, and the driver refuses to make a missing volume. The error is permanent and becomes the resource's message.
+  - The action `start-empty` removes the row and reconciles. All buckets of a machine share one volume, so for a bucket it covers all of them.
+  - Restoring a control plane on an empty machine, and a standby taking over from a lost main machine, clear the rows of what was there: making those again is what the owner asked for.
+  - In a live project, the service refuses to delete what holds data (`409 PROJECT_LIVE`).
+- **Consequences**: apps that use the database stay as they are and report their own errors until the owner chooses.
+
 ## Version history
 
 | Version | Date | Author | Summary of changes |
@@ -1026,3 +1064,4 @@ The decisions that shape how EnclaveStack works, numbered after ADR-001 and ADR-
 | v21 | 2026-10-27 | Soupler | ADR-037: buckets after the newest rollup are read from points; ADR-057: Last copy is when the copy was taken, and a change during a copy is copied again |
 | v22 | 2026-12-25 | Soupler | ADR-061 – ADR-067 for portable environments: cache modes, registry credentials, before-deploy, control-plane backups, outside buckets, environments (accepted; `L2-017`) |
 | v23 | 2026-12-26 | Soupler | ADR-052: a relay checks every 500 ms while the home side is down; ADR-053: the gate listens on loopback on every Mac, Colima included |
+| v24 | 2026-12-26 | Soupler | ADR-068 – ADR-071: a network per project, limits and permissions, the keeper of volumes, missing data (`L2-018`) |

@@ -154,6 +154,9 @@ type Reconciler struct {
 	mesh   meshState
 	meshMu sync.Mutex
 	keep   sync.Map
+	// Projects' own networks: one is made at a time, and projectNets are those this process has seen made.
+	projectNetMu sync.Mutex
+	projectNets  map[string]bool
 	// Public access: the tunnel loop's state, and the hash of the edge configuration last applied.
 	tun      tunnelState
 	edgeHash string
@@ -163,7 +166,7 @@ type Reconciler struct {
 func New(st *store.Store, d engine.Driver, box *secretbox.Box, log *slog.Logger, m *observability.Metrics) *Reconciler {
 	return &Reconciler{Store: st, Driver: d, Box: box, Log: log, Metrics: m, Now: time.Now, Jitter: rand.Float64,
 		Workers: DefaultWorkers, PollInterval: DefaultPoll, DriftEvery: DefaultDrift,
-		queue: make(chan string, queueBufferEntries), inflight: map[string]bool{}, runSlots: make(chan struct{}, maxConcurrentRuns),
+		queue: make(chan string, queueBufferEntries), inflight: map[string]bool{}, projectNets: map[string]bool{}, runSlots: make(chan struct{}, maxConcurrentRuns),
 		recordChecked: map[string]time.Time{}, hashes: map[string]string{}, watchedAt: map[string]time.Time{}, startedAt: time.Now()}
 }
 
@@ -560,6 +563,11 @@ func (r *Reconciler) ensure(ctx context.Context, res *domain.Resource, log *slog
 			}
 		}
 	}
+	if res.Kind.KeepsData() && buckets.Outside(res) == nil {
+		if err := r.Store.KeepData(ctx, res.ID); err != nil {
+			return err
+		}
+	}
 	done := r.Now()
 	prevLatest, _ := asInt64(res.Outputs[engine.OutputLatestRevision])
 	prev := res.Outputs
@@ -625,6 +633,9 @@ func (r *Reconciler) inputs(ctx context.Context, res *domain.Resource) (engine.E
 		return engine.EnsureInput{}, engine.Permanent(fmt.Errorf("stored spec unreadable: %w", err))
 	}
 	in := engine.EnsureInput{Resource: res, Spec: spec}
+	if in.HasData, err = r.Store.HasData(ctx, res.ID); err != nil {
+		return in, err
+	}
 	network, subnet := placementOf(spec)
 	if in.Placement, err = r.placement(ctx, res.Project, network, subnet); err != nil {
 		return in, err
@@ -734,7 +745,8 @@ func (r *Reconciler) objectStore(ctx context.Context) (engine.ObjectStore, error
 	if err := json.Unmarshal([]byte(raw), &c); err != nil {
 		return engine.ObjectStore{}, engine.Permanent(fmt.Errorf("object store credentials are unreadable: %w", err))
 	}
-	return engine.ObjectStore{AccessKey: c.AccessKey, SecretKey: c.SecretKey}, nil
+	had, err := r.Store.AnyBucketHasData(ctx)
+	return engine.ObjectStore{AccessKey: c.AccessKey, SecretKey: c.SecretKey, HasData: had}, err
 }
 
 func (r *Reconciler) restart(ctx context.Context, res *domain.Resource, log *slog.Logger) error {
@@ -931,6 +943,9 @@ func (r *Reconciler) fail(ctx context.Context, res *domain.Resource, cause error
 			return
 		}
 		res.NextAttemptAt, res.RequestedAction = nil, ""
+		if engine.IsDataGone(cause) {
+			res.Outputs = withOutput(res.Outputs, engine.OutputDataGone, true)
+		}
 		markActiveFailed(res)
 		if res.Kind == api.KindApp {
 			// The serving revision (if any) keeps running; only this deploy failed (ADR-016).
@@ -1031,6 +1046,7 @@ func (r *Reconciler) CheckDrift(ctx context.Context) {
 		return
 	}
 	r.Metrics.EngineUp.Set(1)
+	r.checkProjectNetworks(ctx)
 	ready, err := r.Store.ResourcesInPhase(ctx, api.PhaseReady)
 	if err != nil {
 		r.Log.Error("list ready resources failed", "error", err)

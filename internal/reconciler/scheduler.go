@@ -298,7 +298,8 @@ func (r *Reconciler) jobRun(ctx context.Context, res *domain.Resource, run *doma
 		return engine.JobRun{}, 0, fmt.Errorf("the job's spec is unreadable: %w", err)
 	}
 	s := raw.(api.JobSpec)
-	jr := engine.JobRun{RunID: run.ID, ResourceID: res.ID, Name: res.Name, Image: s.Image, Command: s.Command, MemoryMiB: s.MemoryMiB}
+	jr := engine.JobRun{RunID: run.ID, ResourceID: res.ID, Name: res.Name, Image: s.Image, Command: s.Command, MemoryMiB: s.MemoryMiB,
+		CPUs: s.CPUs, DockerPermissions: s.DockerPermissions}
 	if jr.Mounts, err = r.resolveMounts(ctx, res.Project, s.Volumes); err != nil {
 		return jr, 0, err
 	}

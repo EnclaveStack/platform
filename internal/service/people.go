@@ -24,7 +24,15 @@ func projectNotFound(name string) error {
 
 func (a *Auth) toAPIProject(ctx context.Context, p store.Project, counts map[string]int) (api.Project, error) {
 	waiting, err := unsettled(ctx, a.Store.Queries, p)
-	return api.Project{Name: p.Name, Description: p.Description, CreatedAt: p.CreatedAt, Resources: counts[p.Name], State: p.State, Live: p.Live,
+	if err != nil {
+		return api.Project{}, err
+	}
+	_, err = a.Store.GetProjectNetwork(ctx, p.Name)
+	isolated := err == nil
+	if errors.Is(err, store.ErrNotFound) {
+		err = nil
+	}
+	return api.Project{Isolated: isolated, Name: p.Name, Description: p.Description, CreatedAt: p.CreatedAt, Resources: counts[p.Name], State: p.State, Live: p.Live,
 		Settled: len(waiting) == 0, Waiting: waiting, CopiedFrom: p.CopiedFrom, CopiedAt: p.CopiedAt}, err
 }
 
@@ -93,7 +101,12 @@ func (a *Auth) CreateProject(ctx context.Context, p Principal, req api.CreatePro
 		return api.Project{}, api.Validation(errs)
 	}
 	row := store.Project{Name: req.Name, Description: req.Description, CreatedAt: a.Now(), State: api.ProjectRunning}
-	err := a.Store.CreateProject(ctx, row)
+	err := a.Store.WithTx(ctx, func(q *store.Queries) error {
+		if err := q.CreateProject(ctx, row); err != nil {
+			return err
+		}
+		return q.AddProjectNetwork(ctx, row.Name) // ADR-068
+	})
 	if errors.Is(err, store.ErrConflict) {
 		return api.Project{}, &api.Error{Code: api.CodeNameTaken, Message: "A project named " + req.Name + " already exists.",
 			Details: []api.FieldError{{Field: "name", Code: api.FieldNotAllowed, Message: "A project named " + req.Name + " already exists."}}}

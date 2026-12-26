@@ -7,9 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/netip"
-	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -23,7 +21,6 @@ import (
 	"github.com/docker/docker/api/types/network"
 	"github.com/docker/go-connections/nat"
 
-	"github.com/enclavestack/platform/internal/domain"
 	"github.com/enclavestack/platform/internal/engine"
 	"github.com/enclavestack/platform/internal/mesh"
 	"github.com/enclavestack/platform/pkg/api"
@@ -158,35 +155,7 @@ func (d *Driver) meshExec(ctx context.Context, cmd string) (engine.MeshStatus, e
 
 // ensureMeshImage builds enclave.local/mesh on first use, like the VM link's image (ADR-026).
 func (d *Driver) ensureMeshImage(ctx context.Context) error {
-	d.imgMu.Lock()
-	ready := d.meshReady
-	d.imgMu.Unlock()
-	if ready {
-		return nil
-	}
-	tag := mesh.ImageTag()
-	if ok, err := d.ImageExists(ctx, tag); err != nil {
-		return err
-	} else if !ok {
-		dir, err := os.MkdirTemp("", "es-mesh-")
-		if err != nil {
-			return err
-		}
-		defer os.RemoveAll(dir)
-		for name, b := range mesh.BuildContext() {
-			if err := os.WriteFile(filepath.Join(dir, name), b, 0o600); err != nil {
-				return err
-			}
-		}
-		sys := &domain.Resource{ID: "system", Kind: "system", Name: "mesh"}
-		if _, err := d.Build(ctx, engine.BuildInput{Resource: sys, Tag: tag, ContextDir: dir, Dockerfile: "Dockerfile"}, io.Discard); err != nil {
-			return fmt.Errorf("build the mesh image: %w", err)
-		}
-	}
-	d.imgMu.Lock()
-	d.meshReady = true
-	d.imgMu.Unlock()
-	return nil
+	return d.ensureSystemImage(ctx, "mesh", "mesh", mesh.ImageTag(), mesh.BuildContext())
 }
 
 // ensureMeshContainer runs es-system-mesh on the default network, publishing the tunnel's port; it is

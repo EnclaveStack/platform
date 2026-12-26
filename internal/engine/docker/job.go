@@ -46,7 +46,8 @@ func (d *Driver) StartJob(ctx context.Context, run engine.JobRun) error {
 			cfg.Cmd = run.Command
 		}
 		// No restart policy: a run runs once. Never privileged, no host network or host mounts (L3-006 §2).
-		host := &container.HostConfig{Resources: container.Resources{Memory: int64(run.MemoryMiB) << 20}, Mounts: volumeMounts(run.Mounts)}
+		host := &container.HostConfig{Resources: d.appLimits(ctx, run.MemoryMiB, run.CPUs), Mounts: volumeMounts(run.Mounts)}
+		restrict(host, run.DockerPermissions)
 		netCfg, err := d.endpoint(ctx, run.Placement, nil)
 		if err != nil {
 			return err

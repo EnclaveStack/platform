@@ -5,6 +5,13 @@ All notable changes to `platform` are recorded here. Every change — code, docs
 ## [Unreleased]
 
 ### Added
+- **Apps kept apart, and data that survives mistakes (2026-12-26, `L2-018`, ADR-068 – ADR-071).**
+  - **A network per project** (ISO-*). A project made from now on has a private network of its own, on every machine; nothing in another project can connect to it. `default` and existing projects keep the shared one. CLI: `enclave project get`; CON-98, TF-66 (`isolated`).
+  - **Limits** (LIM-*). `cpus` on apps, jobs and functions; at most 2,048 processes per container; databases go first when the processor is full; fewer container permissions, with `dockerPermissions` for images that use `sudo`. A warning when a machine promises more memory than it has. CON-95, CON-96, CLI-79, CLI-81, TF-65. Running containers get these at their next deploy.
+  - **Docker's clean-up commands can't remove data** (DAT-01). A small idle container holds every volume, so `docker system prune --all` and `docker volume prune --all` leave them alone, also while a project is stopped. The images such a clean-up removes come back when the project starts: EnclaveStack's own helpers and apps built from Git are built again, the apps from the commit they served.
+  - **Lost data isn't replaced by an empty database** (DAT-02, DAT-03). The resource fails and says what happened. `enclave start-empty` or **Start empty** goes on without the data. CON-97, CLI-80.
+  - **Nothing that holds data can be deleted in a live project** (DAT-04) until the mark is taken away: `enclave project update NAME --live=false`, a new flag. This also stops `enclave up --prune` there.
+
 - **Bring a product from another cloud, part 1 (2026-12-25, `L2-017`).** The first part of portable environments, each from the console, the CLI and OpenTofu.
   - **Durable caches** (RED-*, ADR-061). A cache's `mode` is `cache` (the default, as before) or `durable`: nothing is evicted, and writes are refused when it's full. For queues, sessions and locks. CON-89, CLI-65, TF-59.
   - **Private images** (REG-*, ADR-062). An app, job or function names a secret with `imageCredentialsSecret`: a user name and password for any registry, or AWS keys for Amazon ECR, which get a fresh sign-in for every pull. CON-90, CLI-66, TF-60.

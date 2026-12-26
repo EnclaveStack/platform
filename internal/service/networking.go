@@ -70,6 +70,15 @@ func (s *Resources) networkOverlaps(ctx context.Context, q *store.Queries, r *do
 			return api.Validation([]api.FieldError{{Field: "spec.cidr", Code: api.FieldOverlaps, Message: fmt.Sprintf("Overlaps the network %s (%s). Choose a range that doesn't.", o.Name, os.CIDR)}})
 		}
 	}
+	own, err := q.ProjectNetworks(ctx, false) // ADR-068
+	if err != nil {
+		return err
+	}
+	for _, n := range own {
+		if theirs, ok := api.ParseCIDR(n.CIDR); ok && api.Overlaps(mine, theirs) {
+			return api.Validation([]api.FieldError{{Field: "spec.cidr", Code: api.FieldOverlaps, Message: fmt.Sprintf("Overlaps a project's own network (%s). Choose a range that doesn't.", n.CIDR)}})
+		}
+	}
 	return nil
 }
 

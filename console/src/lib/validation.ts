@@ -1,5 +1,5 @@
 import { RULES } from '../api/generated';
-import type { Placed, StackSpec, AlertSpec, ChannelSpec, DashboardSpec, LogExportSpec, SecretStoreSpec, AppSpec, BackupSpec, BeforeDeploy, BucketGrant, BucketSpec, CacheSpec, CDNSpec, DatabaseSpec, DomainSpec, EmailSpec, FirewallRule, FirewallSpec, GitSource, HealthCheck, FunctionSpec, JobSpec, Kind, LoadBalancerSpec, NetworkSpec, QueueSpec, RecordSpec, S3Destination, SearchSpec, SecretSpec, SnapshotSpec, TopicSpec, TranscoderSpec, TunnelSpec, Gate, CloudflareAccess, VMSpec, VolumeMount, VolumeSpec, ZoneSpec } from '../api/types';
+import type { Placed, StackSpec, AlertSpec, ChannelSpec, DashboardSpec, LogExportSpec, SecretStoreSpec, AppSpec, BackupSpec, BeforeDeploy, BucketGrant, BucketSpec, CacheSpec, CDNSpec, ContainerLimits, DatabaseSpec, DomainSpec, EmailSpec, FirewallRule, FirewallSpec, GitSource, HealthCheck, FunctionSpec, JobSpec, Kind, LoadBalancerSpec, NetworkSpec, QueueSpec, RecordSpec, S3Destination, SearchSpec, SecretSpec, SnapshotSpec, TopicSpec, TranscoderSpec, TunnelSpec, Gate, CloudflareAccess, VMSpec, VolumeMount, VolumeSpec, ZoneSpec } from '../api/types';
 import { validateAlert, validateChannel, validateDashboard, validateLogExport, validateSecretSource, validateSecretStore } from './operate';
 import { parseCron } from './schedule';
 
@@ -34,6 +34,7 @@ export function validateApp(s: AppSpec): FieldErrors {
   if (s.publish && !s.port) e['spec.port'] = 'Set the port to publish.';
   const mem = s.memoryMiB ?? RULES.appMemoryDefault;
   if (mem < RULES.appMemoryMin || mem > RULES.appMemoryMax) e['spec.memoryMiB'] = `Use ${RULES.appMemoryMin}–${RULES.appMemoryMax} MiB.`;
+  Object.assign(e, validateLimits(s));
   const env = s.env ?? {};
   const senv = s.secretEnv ?? {};
   if (Object.keys(env).length + Object.keys(senv).length > RULES.envMaxEntries) e['spec.env'] = 'Use at most 100 environment variables.';
@@ -333,6 +334,12 @@ function validTimeZone(tz: string): boolean {
   }
 }
 
+/** The same rule as pkg/api ContainerLimits.validate. */
+function validateLimits(l: ContainerLimits): FieldErrors {
+  if (l.cpus === undefined || l.cpus === 0 || (l.cpus >= RULES.cpusMin && l.cpus <= RULES.cpusMax)) return {};
+  return { 'spec.cpus': `Use ${RULES.cpusMin}–${RULES.cpusMax} processors, or leave it empty for no limit.` };
+}
+
 /** The same rules as pkg/api validateJob. */
 export function validateJob(s: JobSpec): FieldErrors {
   const e: FieldErrors = {};
@@ -353,6 +360,7 @@ export function validateJob(s: JobSpec): FieldErrors {
   if (s.overlap !== undefined && !(RULES.overlapPolicies as readonly string[]).includes(s.overlap)) e['spec.overlap'] = 'Choose forbid or allow.';
   const mem = s.memoryMiB ?? RULES.appMemoryDefault;
   if (mem < RULES.appMemoryMin || mem > RULES.appMemoryMax) e['spec.memoryMiB'] = `Use ${RULES.appMemoryMin}–${RULES.appMemoryMax} MiB.`;
+  Object.assign(e, validateLimits(s));
   const envErrors = validateApp({ image: 'x', env: s.env, secretEnv: s.secretEnv });
   for (const [k, v] of Object.entries(envErrors)) if (k.startsWith('spec.env') || k.startsWith('spec.secretEnv')) e[k] = v;
   if (s.app && s.imageCredentialsSecret) e['spec.imageCredentialsSecret'] = "A job that runs as an app uses the app's image credentials.";
@@ -375,6 +383,7 @@ export function validateFunction(s: FunctionSpec): FieldErrors {
   }
   Object.assign(e, validateBucketAccess(s.bucketAccess, s.env, s.secretEnv));
   if (!inRange(s.memoryMiB ?? RULES.functionMemoryDefault, RULES.appMemoryMin, RULES.functionMemoryMax)) e['spec.memoryMiB'] = `Use ${RULES.appMemoryMin}–${RULES.functionMemoryMax} MiB.`;
+  Object.assign(e, validateLimits(s));
   if (!inRange(s.timeoutSeconds ?? RULES.functionTimeoutDefault, RULES.functionTimeoutMin, RULES.functionTimeoutMax)) e['spec.timeoutSeconds'] = 'Use 1–900 seconds. Longer work belongs in a job.';
   if (!inRange(s.concurrency ?? RULES.functionConcurrencyDefault, RULES.functionConcurrencyMin, RULES.functionConcurrencyMax))
     e['spec.concurrency'] = `Use ${RULES.functionConcurrencyMin}–${RULES.functionConcurrencyMax} runs at once.`;

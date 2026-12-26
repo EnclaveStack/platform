@@ -6,9 +6,9 @@
 | Document ID | L3-005-data-model-v1 |
 | Layer | L3 — Architecture |
 | Status | Draft |
-| Version | v18 |
+| Version | v19 |
 | Created | 2026-10-20 |
-| Last Updated | 2026-12-25 |
+| Last Updated | 2026-12-26 |
 | Owner | Soupler |
 | Reviewers | Soupler |
 | Copyright | © 2026 Soupler |
@@ -204,6 +204,21 @@ Phase 3 adds migration `0017_environments`:
 
 A copy that is asked for is the output `pendingCopy` of its resource, so it goes on after a restart, and is gone when the copy ends. Files are in `<data dir>/copies`, mode 0600 in a folder with mode 0700: `<resource id>.before` is the data from before the last copy, kept until the next copy, an undo or the resource's deletion. Files that belong to no resource are removed when the server starts. A backup of the control plane doesn't hold this folder.
 
+## 14 · Isolation and data protection (`L2-018`)
+
+Migration `0018_isolation`:
+
+| Table | Columns | Holds |
+|---|---|---|
+| `project_networks` | `project` (key), `cidr` | A row for each project with a network of its own. `cidr` is empty until the first resource is placed. No foreign key: the row outlives a deleted project until the drift check has removed its network |
+| `kept_data` | `resource_id` (key, goes with the resource) | A row for each resource that has been ready with data on its machine. While it is there, a missing volume is an error |
+
+Projects from before get no row in `project_networks` and keep the shared network. The migration fills `kept_data` for databases, caches, search services, filesystem volumes and buckets that have been ready.
+
+`kept_data` is emptied when a control plane is restored on a new machine, and for buckets when a standby takes over, because the data isn't there by design.
+
+New Docker objects: the network `es-net-_project.<project>`, and the container `es-system-keeper-<hash of what it holds>`.
+
 ## Version history
 
 | Version | Date | Author | Summary of changes |
@@ -226,3 +241,4 @@ A copy that is asked for is the output `pendingCopy` of its resource, so it goes
 | v16 | 2026-10-24 | Soupler | §11 public access changes: tunnel kind, machine role and join key, tunnel ports, gate sessions, edge key, references, Docker objects (L2-014) |
 | v17 | 2026-10-26 | Soupler | §12 v0.10 changes: the function kind, function runs (event, receipt), standby machines, the cluster epoch, the database CA and server certificates, alert cursors, notifications for events, references and outputs (L2-016) |
 | v18 | 2026-12-25 | Soupler | §13: portable environments: no migration for phase 1; `0017_environments` and the copies folder for phase 3 (`L2-017`) |
+| v19 | 2026-12-26 | Soupler | §14: migration `0018_isolation` (`L2-018`) |

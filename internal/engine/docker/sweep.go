@@ -18,6 +18,10 @@ import (
 // everything, it removes all of EnclaveStack from this engine, containers, volumes and networks alike
 // (`enclave agent leave`).
 func (d *Driver) Sweep(ctx context.Context, keep []string, everything bool) ([]string, error) {
+	if everything { // no new keeper while its volumes go
+		d.keeperMu.Lock()
+		defer d.keeperMu.Unlock()
+	}
 	lctx, cancel := context.WithTimeout(ctx, stepTimeout)
 	list, err := d.cli.ContainerList(lctx, container.ListOptions{All: true, Filters: filters.NewArgs(filters.Arg("label", LabelManaged+"=true"))})
 	cancel()

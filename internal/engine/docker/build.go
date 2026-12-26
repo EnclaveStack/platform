@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"os"
 	"path"
 	"path/filepath"
 	"strings"
@@ -189,6 +190,31 @@ func (d *Driver) ImageExists(ctx context.Context, ref string) (bool, error) {
 	} else {
 		return false, d.classify(err)
 	}
+}
+
+// ensureSystemImage builds one of EnclaveStack's own images unless the engine has it. It asks the engine every
+// time: someone who cleans up Docker removes these images too while nothing uses them (DAT-01).
+func (d *Driver) ensureSystemImage(ctx context.Context, name, what, tag string, files map[string][]byte) error {
+	d.imgMu.Lock()
+	defer d.imgMu.Unlock()
+	if ok, err := d.ImageExists(ctx, tag); err != nil || ok {
+		return err
+	}
+	dir, err := os.MkdirTemp("", "es-"+name+"-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(dir)
+	for file, b := range files {
+		if err := os.WriteFile(filepath.Join(dir, file), b, 0o600); err != nil {
+			return err
+		}
+	}
+	sys := &domain.Resource{ID: "system", Kind: "system", Name: name}
+	if _, err := d.Build(ctx, engine.BuildInput{Resource: sys, Tag: tag, ContextDir: dir, Dockerfile: "Dockerfile"}, io.Discard); err != nil {
+		return fmt.Errorf("build the %s image: %w", what, err)
+	}
+	return nil
 }
 
 // RemoveBuiltImages implements engine.Driver: every image labelled with the app, except keep.

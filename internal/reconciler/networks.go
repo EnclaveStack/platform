@@ -39,7 +39,7 @@ func (r *Reconciler) ensureNetwork(ctx context.Context, res *domain.Resource, re
 // network, and a subnet range unless the subnet is the network's first (its automatic range).
 func (r *Reconciler) placement(ctx context.Context, project, network, subnet string) (engine.Placement, error) {
 	if network == "" {
-		return engine.Placement{}, nil
+		return r.projectPlacement(ctx, project)
 	}
 	n, err := r.Store.GetResourceByName(ctx, project, api.KindNetwork, network)
 	if errors.Is(err, store.ErrNotFound) {

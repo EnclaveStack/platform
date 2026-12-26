@@ -116,7 +116,7 @@ resource "enclave_transcoder" "videos" {
 		_ = cmd.Run()
 		// The store keeps this server's credentials; the next test's server has its own (as in TestEveryKind…).
 		_ = exec.Command("docker", "rm", "-f", "es-system-objectstore").Run()
-		_ = exec.Command("docker", "volume", "rm", "-f", "es-system-objectstore-data").Run()
+		_ = removeVolumes("es-system-objectstore-data")
 	})
 	tofu("apply", "-auto-approve", "-no-color")
 

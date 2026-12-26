@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 // CON-69: every field of a form that creates or changes a resource says what it does and what to enter.
 // Sign-in, setup and account forms are left out: their fields (email, password) explain themselves.
 const FORMS = [
-  'routes/ResourceForm.tsx', 'routes/CataloguePage.tsx', 'components/ComputeFields.tsx', 'components/DataFields.tsx', 'components/DataPanels.tsx',
+  'routes/ResourceForm.tsx', 'routes/CataloguePage.tsx', 'components/ComputeFields.tsx', 'components/DataFields.tsx', 'components/DataPanels.tsx', 'components/LimitFields.tsx',
   'components/MachineFields.tsx', 'components/NetworkingFields.tsx', 'components/OperateFields.tsx', 'components/StackFields.tsx',
 ];
 

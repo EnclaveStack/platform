@@ -5,10 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
-	"io"
 	"net"
-	"os"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -221,35 +218,7 @@ func (d *Driver) ensureVMLinkNetwork(ctx context.Context) (string, error) {
 
 // ensureVMLinkImage builds enclave.local/vmlink on first use (ADR-026, like the firewall helper).
 func (d *Driver) ensureVMLinkImage(ctx context.Context) error {
-	d.fwMu.Lock()
-	ready := d.vmlinkReady
-	d.fwMu.Unlock()
-	if ready {
-		return nil
-	}
-	tag := vmlink.ImageTag()
-	if ok, err := d.ImageExists(ctx, tag); err != nil {
-		return err
-	} else if !ok {
-		dir, err := os.MkdirTemp("", "es-vmlink-")
-		if err != nil {
-			return err
-		}
-		defer os.RemoveAll(dir)
-		for name, b := range vmlink.BuildContext() {
-			if err := os.WriteFile(filepath.Join(dir, name), b, 0o600); err != nil {
-				return err
-			}
-		}
-		sys := &domain.Resource{ID: "system", Kind: "system", Name: "vmlink"}
-		if _, err := d.Build(ctx, engine.BuildInput{Resource: sys, Tag: tag, ContextDir: dir, Dockerfile: "Dockerfile"}, io.Discard); err != nil {
-			return fmt.Errorf("build the VM link image: %w", err)
-		}
-	}
-	d.fwMu.Lock()
-	d.vmlinkReady = true
-	d.fwMu.Unlock()
-	return nil
+	return d.ensureSystemImage(ctx, "vmlink", "VM link", vmlink.ImageTag(), vmlink.BuildContext())
 }
 
 func joinInts(ns []int) string {
