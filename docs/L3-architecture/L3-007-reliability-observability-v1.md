@@ -6,7 +6,7 @@
 | Document ID | L3-007-reliability-observability-v1 |
 | Layer | L3 — Architecture |
 | Status | Draft |
-| Version | v15 |
+| Version | v16 |
 | Created | 2026-10-20 |
 | Last Updated | 2026-12-26 |
 | Owner | Soupler |
@@ -191,6 +191,19 @@ slog JSON (text on a TTY). Every HTTP request logs once on completion: `request_
 | The server as a service (HOM-01, HOM-02) | launchd or a systemd user service restarts it when it exits. `--keep-awake` holds the computer awake for as long as the server runs; it can't prevent sleep when a laptop's lid closes. On a Mac it starts at login, so a restart needs one |
 | Operation timeout | 60 minutes: pull 10, before deploy up to 30, health up to 15, then the switch |
 
+## 16 · Isolation and data protection behaviour (`L2-018`, v0.11)
+
+| Event | What happens |
+|---|---|
+| `docker system prune --all`, with or without `--volumes` | Stopped containers go and are made again when they are started. Images go too: public ones are pulled again, EnclaveStack's own helpers are built again, and an app from Git is built again from the commit it served, so its repository must be reachable. The keeper runs, so every volume stays |
+| `docker volume prune --all` while a project is stopped | The keeper holds the volumes; none is removed |
+| The keeper is stopped or removed | A drift check starts it again within about a minute. Stopping a project checks it first. Until then, volumes nothing else uses aren't protected |
+| A data volume is gone | The resource fails at once (no retries), with `dataGone`. Nothing is made in its place |
+| A project's network is gone | The next drift check makes it again with the same range, and the resources in it are repaired |
+| The engine refuses a project's range | The next free /22 of 10.200.0.0/14 is used |
+| A resource's volume is deleted by EnclaveStack | A new keeper without it starts before the old one goes |
+| More memory promised than the machine has | Nothing is refused. The CLI and the console's overview say so |
+
 ## Version history
 
 | Version | Date | Author | Summary of changes |
@@ -210,3 +223,4 @@ slog JSON (text on a TTY). Every HTTP request logs once on completion: `request_
 | v13 | 2026-10-22 | Soupler | §13 v0.8 behaviour (planned): machine health, offline calls, restarting elsewhere, mesh sync, address pools, agent calls and restarts, moves, join expiry, timeouts, metrics, logs |
 | v14 | 2026-10-24 | Soupler | §14 public access behaviour: connector and relay health, quick links, provider calls, drift, moving domains, mesh behind NAT, the edge join, the gate, restarts, timeouts, metrics, logs (L2-014) |
 | v15 | 2026-12-26 | Soupler | §14: a relay checks every 500 ms while the home side is down; new §15: portable environments (`L2-017`) |
+| v16 | 2026-12-26 | Soupler | §16: the keeper, missing data, project networks (`L2-018`) |

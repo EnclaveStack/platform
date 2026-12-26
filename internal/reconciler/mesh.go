@@ -264,6 +264,15 @@ func (r *Reconciler) meshNetworks(ctx context.Context, defaultRange string) ([]m
 		}
 		out = append(out, mn)
 	}
+	own, err := r.Store.ProjectNetworks(ctx, false)
+	if err != nil {
+		return nil, err
+	}
+	for _, n := range own {
+		if n.CIDR != "" {
+			out = append(out, meshNetwork{name: engine.DockerNetwork(n.Project, engine.ProjectNetworkName), cidr: n.CIDR, ranges: []string{n.CIDR}})
+		}
+	}
 	return out, nil
 }
 

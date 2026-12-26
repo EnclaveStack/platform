@@ -166,8 +166,31 @@ type AppSpec struct {
 	ImageCredentialsSecret string `json:"imageCredentialsSecret,omitempty"`
 	// BeforeDeploy runs once per new revision, before it starts (L2-017 BFD-01, ADR-063).
 	BeforeDeploy *BeforeDeploy `json:"beforeDeploy,omitempty"`
+	// Limits and permissions of its containers (ADR-069).
+	ContainerLimits
 	// Placed chooses the machine it runs on (ADR-044).
 	Placed
+}
+
+// ContainerLimits is what an app's, job's or function's containers may use and do (L2-018, ADR-069).
+type ContainerLimits struct {
+	// CPUs is the most processors each container may use, 0.1–64; 0 is no limit.
+	CPUs float64 `json:"cpus,omitempty"`
+	// DockerPermissions keeps the permissions Docker gives by default, for an image that uses sudo.
+	DockerPermissions bool `json:"dockerPermissions,omitempty"`
+}
+
+// CPU limits (LIM-01).
+const (
+	CPUsMin = 0.1
+	CPUsMax = 64
+)
+
+func (l ContainerLimits) validate() []FieldError {
+	if l.CPUs != 0 && !(l.CPUs >= CPUsMin && l.CPUs <= CPUsMax) {
+		return []FieldError{{Field: "spec.cpus", Code: FieldOutOfRange, Message: "Use 0.1–64 processors, or 0 for no limit."}}
+	}
+	return nil
 }
 
 // BeforeDeploy is a command that must succeed before a new revision starts, such as a database migration
@@ -318,6 +341,8 @@ type JobSpec struct {
 	// BucketAccess gives a job from an image keys of its own for these buckets; a job with app uses the
 	// app's (L2-011 BKA-05).
 	BucketAccess []BucketGrant `json:"bucketAccess,omitempty"`
+	// Limits and permissions of its containers (ADR-069).
+	ContainerLimits
 	// Placed chooses the machine it runs on (ADR-044).
 	Placed
 }

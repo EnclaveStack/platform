@@ -4,6 +4,9 @@
 package engine
 
 import (
+	"fmt"
+	"strings"
+
 	"context"
 	"errors"
 	"io"
@@ -97,6 +100,8 @@ const (
 type ObjectStore struct {
 	AccessKey string
 	SecretKey string
+	// HasData is set once a bucket has been ready: the store's volume must be there (ADR-071).
+	HasData bool
 }
 
 // EnsureInput is everything a driver needs to converge one resource. Secret material is resolved by
@@ -139,6 +144,8 @@ type EnsureInput struct {
 	TLS *TLSFiles
 	// Registry is what a private image is pulled with (ADR-062); nil for a public one.
 	Registry *registry.Credentials
+	// HasData is set for a resource that has been ready with data: its volume must be there (ADR-071).
+	HasData bool
 }
 
 // TLSFiles are a database's server certificate and key, issued by the database CA, and the CA itself.
@@ -334,6 +341,9 @@ type JobRun struct {
 	Files map[string][]byte
 	// Registry is what a private image is pulled with (ADR-062); nil for a public one.
 	Registry *registry.Credentials
+	// CPUs is the limit, 0 for none; DockerPermissions keeps Docker's defaults (ADR-069).
+	CPUs              float64
+	DockerPermissions bool
 }
 
 // JobResult is how a run ended. Output is the last OutputLimit bytes, stdout and stderr interleaved.
@@ -627,6 +637,41 @@ func RevisionName(r *domain.Resource, revision int64) string {
 
 // DockerNetwork is the engine network of a network resource (ADR-020, ADR-035).
 func DockerNetwork(project, name string) string { return "es-net-" + domain.Qualified(project, name) }
+
+// ProjectNetworkName is the name of a project's own network (ADR-068). No resource can have it: names have
+// no underscore.
+const ProjectNetworkName = "_project"
+
+// rangeTaken marks the error of a range that something outside EnclaveStack uses. It is text, because the
+// error may come from another machine.
+const rangeTaken = "overlaps a network on this machine that EnclaveStack doesn't manage"
+
+// RangeTaken is the error of a network whose range is in use outside EnclaveStack.
+func RangeTaken(cidr string, cause any) error {
+	return Permanent(fmt.Errorf("%s %s (%v). Choose another range", cidr, rangeTaken, cause))
+}
+
+// IsRangeTaken reports whether err is RangeTaken's, here or on another machine.
+func IsRangeTaken(err error) bool { return err != nil && strings.Contains(err.Error(), rangeTaken) }
+
+// dataGone marks DataGone's error, as text for the same reason.
+const dataGone = "Docker volume was deleted"
+
+// OutputDataGone is set on a resource that failed with DataGone, so clients can offer to start it empty.
+const OutputDataGone = "dataGone"
+
+// IsDataGone reports whether err is DataGone's, here or on another machine.
+func IsDataGone(err error) bool { return err != nil && strings.Contains(err.Error(), dataGone) }
+
+// DataGone is the error of a resource whose data has disappeared from its machine (ADR-071).
+func DataGone(r *domain.Resource) error {
+	what := "The data of the " + string(r.Kind) + " " + r.Name + " is gone from this machine"
+	if r.Kind == api.KindBucket {
+		what = "The files of this machine's buckets are gone"
+	}
+	return Permanent(fmt.Errorf("%s: its "+dataGone+" outside EnclaveStack. It wasn't started empty. "+
+		"If you have a backup, restore it into a new %s. To go on without the data: enclave start-empty %s %s", what, r.Kind, r.Kind, r.Name))
+}
 
 // PrivateDNS is the name a resource answers to inside its network (L2-006 NET-07): "<name>.<kind>.internal"
 // in the default project, "<name>.<kind>.<project>.internal" elsewhere (ADR-035).

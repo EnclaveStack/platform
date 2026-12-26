@@ -153,6 +153,14 @@ func TestUpMakesAnEnvironmentWhatTheFileSays(t *testing.T) {
 	if !strings.Contains(r.err, "~ app/api: secretEnv\n") || !strings.Contains(r.err, "cache/jobs isn't in the file; kept") {
 		t.Errorf("taken out: %s", r.err)
 	}
+	// prod is live: what holds data stays until the mark is taken away (L2-018 DAT-04).
+	if r := w.env2("up", "prod", "--yes", "--prune", "--set", "tag=1.5"); r.code == 0 || !strings.Contains(r.err, "enclave project update shop --live=false") {
+		t.Errorf("prune in the live environment: %d %s", r.code, r.err)
+	}
+	off := false
+	if _, err := w.cc.UpdateProject(ctx, "shop", api.UpdateProject{Live: &off}); err != nil {
+		t.Fatal(err)
+	}
 	if r := w.must("up", "prod", "--yes", "--prune", "--set", "tag=1.5"); !strings.Contains(r.err, "- cache/jobs") {
 		t.Errorf("prune: %s", r.err)
 	}

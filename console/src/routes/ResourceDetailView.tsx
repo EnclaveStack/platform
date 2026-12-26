@@ -8,7 +8,7 @@ import { Link, useNavigate } from 'react-router';
 import { useApi } from '../api/context';
 import { MANAGED } from '../api/generated';
 import { DETAIL_HELP, isCopyable, isMono, isSecretLabel, OUTPUT_LABELS, withHelp } from '../lib/details';
-import { ApiError, type AppSpec, type BackupSpec, type BucketSpec, type CacheSpec, type CDNSpec, type DatabaseSpec, type EmailSpec, type QueueSpec, type SearchSpec, type TopicSpec, type TranscoderSpec, type DomainSpec, type FirewallSpec, type FunctionSpec, type JobSpec, type Kind, type LoadBalancerSpec, type NetworkSpec, type RecordSpec, type Resource, type Run, type SnapshotSpec, type VMSpec, type VolumeSpec, type ZoneSpec, type GateMode, type TunnelSpec } from '../api/types';
+import { ApiError, type AppSpec, type BackupSpec, type BucketSpec, type CacheSpec, type CDNSpec, type ContainerLimits, type DatabaseSpec, type EmailSpec, type QueueSpec, type SearchSpec, type TopicSpec, type TranscoderSpec, type DomainSpec, type FirewallSpec, type FunctionSpec, type JobSpec, type Kind, type LoadBalancerSpec, type NetworkSpec, type RecordSpec, type Resource, type Run, type SnapshotSpec, type VMSpec, type VolumeSpec, type ZoneSpec, type GateMode, type TunnelSpec } from '../api/types';
 import { BucketAccessCard } from '../components/AccessFields';
 import { GATE_TITLE, gateOf, WAY_TITLE } from '../components/PublicAccessFields';
 import { connectionChip, MakePublic, PublicAddressesCard, PublicDomainCard, TunnelCards } from '../components/PublicAccessPanels';
@@ -85,8 +85,13 @@ function outputText(k: string, v: unknown): string {
   return String(v);
 }
 
+/** What a container may use and do (CON-95). */
+function limitFacts(l: ContainerLimits): [string, string][] {
+  return [['CPU limit', l.cpus ? `${l.cpus} ${l.cpus === 1 ? 'processor' : 'processors'}` : 'None'], ...(l.dockerPermissions ? [['Permissions', "Docker's defaults"] as [string, string]] : [])];
+}
+
 /** Outputs that are bookkeeping, not facts for people. */
-const HIDDEN_OUTPUTS = new Set(['caCertificate', 'triggers', 'latestRevision', 'pendingRestore', 'pendingCopy', 'builtInputs', 'appliedTargets', 'backends', 'owned', 'linkPort', 'webPort', 'dnsRecord', 'dnsRecordOwned', 'dnsZone']);
+const HIDDEN_OUTPUTS = new Set(['caCertificate', 'triggers', 'latestRevision', 'pendingRestore', 'pendingCopy', 'builtInputs', 'appliedTargets', 'backends', 'owned', 'linkPort', 'webPort', 'dnsRecord', 'dnsRecordOwned', 'dnsZone', 'dataGone']);
 
 const BUILD_LABEL: Record<string, string> = { succeeded: 'Succeeded', failed: 'Failed', skipped: 'Skipped — nothing changed' };
 const DEPLOY_LABEL: Record<string, string> = { succeeded: 'Succeeded', failed: 'Failed — previous revision kept', in_progress: 'In progress' };
@@ -114,6 +119,7 @@ export function ResourceDetailView({ id, back, onChanged, onDeleted }: Props) {
   const [spawning, setSpawning] = useState<Spawn | null>(null);
   const [confirmPurge, setConfirmPurge] = useState(false);
   const [confirmUndo, setConfirmUndo] = useState(false);
+  const [confirmEmpty, setConfirmEmpty] = useState(false);
   const [transcoding, setTranscoding] = useState(false);
   const [invoking, setInvoking] = useState(false);
   const navigate = useNavigate();
@@ -320,6 +326,9 @@ export function ResourceDetailView({ id, back, onChanged, onDeleted }: Props) {
           {failed && (
             <Button variant="dark" icon={<Icons.RotateCw />} disabled={busy} onClick={() => run(`Retrying ${r.name}`, () => api.action(r.id, 'reconcile'))}>Retry</Button>
           )}
+          {failed && r.outputs.dataGone === true && (
+            <Button variant="danger-outline" disabled={busy} onClick={() => setConfirmEmpty(true)}>Start empty</Button>
+          )}
         </DetailProgress>
       )}
 
@@ -437,6 +446,21 @@ export function ResourceDetailView({ id, back, onChanged, onDeleted }: Props) {
             setConfirmUndo(false);
           }}
           onCancel={() => setConfirmUndo(false)}
+        />
+      )}
+      {confirmEmpty && (
+        <ConfirmDialog
+          title={r.kind === 'bucket' ? 'Start every bucket on this machine empty?' : `Start ${r.name} empty?`}
+          danger
+          busy={busy}
+          typeToConfirm={r.name}
+          confirmLabel="Start empty"
+          body={<p>{r.kind === 'bucket' ? 'All buckets of a machine share one volume, so this covers them all. ' : ''}What was in there is not brought back. If you have a backup, restore it instead.</p>}
+          onConfirm={() => {
+            void run(`Starting ${r.name} empty`, () => api.action(r.id, 'start-empty'));
+            setConfirmEmpty(false);
+          }}
+          onCancel={() => setConfirmEmpty(false)}
         />
       )}
       {confirmPurge && (
@@ -699,7 +723,7 @@ function Overview({ r, canReveal }: { r: Resource; canReveal: boolean }) {
       if (s.imageCredentialsSecret) facts.push(['Image credentials', s.imageCredentialsSecret]);
       if (s.beforeDeploy) facts.push(['Before each deploy', `${s.beforeDeploy.command.join(' ')}${s.beforeDeploy.image ? ` (in ${s.beforeDeploy.image})` : ''} · at most ${s.beforeDeploy.timeoutSeconds ?? RULES.beforeDeployTimeoutDefault} s`]);
       facts.push(['Network', s.network ? `${s.network}${s.subnet ? ` · ${s.subnet}` : ''}` : 'Default network'], ['Replicas', String(s.replicas ?? 1)])
-      facts.push(['Memory', `${s.memoryMiB ?? 256} MiB`], ['Published', s.publish ? 'Yes' : 'No'],
+      facts.push(['Memory', `${s.memoryMiB ?? 256} MiB`], ...limitFacts(s), ['Published', s.publish ? 'Yes' : 'No'],
         ['Deploy strategy', s.publish || s.strategy === 'recreate' ? 'Recreate' : 'Rolling'], ['Health check', describeHealthCheck(s.healthCheck, s.port)]);
       break;
     }
@@ -715,7 +739,7 @@ function Overview({ r, canReveal }: { r: Resource; canReveal: boolean }) {
       if (f.command?.length) facts.push(['Command', f.command.join(' ')]);
       if (f.imageCredentialsSecret) facts.push(['Image credentials', f.imageCredentialsSecret]);
       facts.push(['Timeout', `${f.timeoutSeconds ?? RULES.functionTimeoutDefault} s`], ['Runs at once', String(f.concurrency ?? RULES.functionConcurrencyDefault)],
-        ['Memory', `${f.memoryMiB ?? RULES.functionMemoryDefault} MiB`], ['Network', f.network ? `${f.network}${f.subnet ? ` · ${f.subnet}` : ''}` : 'Default network']);
+        ['Memory', `${f.memoryMiB ?? RULES.functionMemoryDefault} MiB`], ...limitFacts(f), ['Network', f.network ? `${f.network}${f.subnet ? ` · ${f.subnet}` : ''}` : 'Default network']);
       break;
     }
     case 'queue': {
@@ -818,7 +842,7 @@ function Overview({ r, canReveal }: { r: Resource; canReveal: boolean }) {
       const j = r.spec as JobSpec;
       facts.unshift(['Schedule', describeSchedule(j.schedule, j.timeZone)], ['Runs with', j.app ? `App ${j.app}` : (j.image ?? '')]);
       if (j.command?.length) facts.push(['Command', j.command.join(' ')]);
-      facts.push(['Timeout', `${j.timeoutSeconds ?? RULES.jobTimeoutDefault} s`], ['If still running', j.overlap === 'allow' ? 'Run anyway' : 'Skip the next run']);
+      facts.push(['Timeout', `${j.timeoutSeconds ?? RULES.jobTimeoutDefault} s`], ['If still running', j.overlap === 'allow' ? 'Run anyway' : 'Skip the next run'], ['Memory', `${j.memoryMiB ?? RULES.appMemoryDefault} MiB`], ...limitFacts(j));
       break;
     }
     case 'backup': {

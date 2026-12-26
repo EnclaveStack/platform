@@ -145,11 +145,12 @@ func (d *Driver) createLoadBalancer(ctx context.Context, r *domain.Resource, spe
 		Labels: map[string]string{LabelManaged: "true", LabelResourceID: r.ID, LabelKind: string(r.Kind), LabelGeneration: strconv.FormatInt(r.Generation, 10)}}
 	host := &container.HostConfig{
 		RestartPolicy: container.RestartPolicy{Name: container.RestartPolicyUnlessStopped},
-		Resources:     container.Resources{Memory: int64(domain.LoadBalancerMemoryMiB) << 20},
+		Resources:     dataLimits(domain.LoadBalancerMemoryMiB),
 		PortBindings:  nat.PortMap{},
 		// HAProxy runs unprivileged; this lets it bind ports below 1024 inside its own namespace.
 		Sysctls: map[string]string{"net.ipv4.ip_unprivileged_port_start": "0"},
 	}
+	restrict(host, false)
 	if spec.Publish {
 		hp, err := d.hostPortFor(hostPortWanted)
 		if err != nil {

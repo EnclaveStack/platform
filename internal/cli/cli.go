@@ -326,7 +326,7 @@ func (a *app) root() *cobra.Command {
 		return nil
 	}
 	root.AddCommand(a.serverCmd(), a.loginCmd(), a.logoutCmd(), a.whoamiCmd(), a.versionCmd(), a.machineCmd(),
-		a.lsCmd(), a.getCmd(), a.deleteCmd(), a.logsCmd(), a.eventsCmd(), a.retryCmd(),
+		a.lsCmd(), a.getCmd(), a.deleteCmd(), a.logsCmd(), a.eventsCmd(), a.retryCmd(), a.startEmptyCmd(),
 		a.dbCmd(), a.cacheCmd(), a.bucketCmd(), a.appCmd(), a.secretCmd(), a.domainCmd(), a.tunnelCmd(), a.jobCmd(), a.functionCmd(), a.backupCmd(), a.tokenCmd(),
 		a.networkCmd(), a.firewallCmd(), a.lbCmd(), a.zoneCmd(), a.recordCmd(), a.vmCmd(), a.volumeCmd(), a.snapshotCmd(),
 		a.queueCmd(), a.topicCmd(), a.searchCmd(), a.transcoderCmd(), a.cdnCmd(), a.emailCmd(),

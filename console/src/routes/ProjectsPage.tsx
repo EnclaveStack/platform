@@ -117,12 +117,12 @@ export function ProjectsPage() {
 
   return (
     <Page>
-      <PageHead title="Projects" lede="Projects keep resources apart: each has its own names, people and private DNS. Pick one at the top of the sidebar to work in it." />
+      <PageHead title="Projects" lede="Projects keep resources apart: each has its own names, people, private DNS and network. Pick one at the top of the sidebar to work in it." />
       <Card title="Projects" action={<Button variant="dark" icon={<Icons.Plus />} onClick={() => open('new')}>New project</Button>}>
         {projects.error && <Alert>{projects.error.message}</Alert>}
         <Table>
           <thead>
-            <tr><th scope="col">Name</th><th scope="col">State</th><th scope="col">Description</th><th scope="col">Resources</th><th scope="col">Created</th><th scope="col"><VisuallyHidden>Actions</VisuallyHidden></th></tr>
+            <tr><th scope="col">Name</th><th scope="col">State</th><th scope="col">Description</th><th scope="col">Resources</th><th scope="col">Network</th><th scope="col">Created</th><th scope="col"><VisuallyHidden>Actions</VisuallyHidden></th></tr>
           </thead>
           <tbody>
             {projects.data?.map((p) => (
@@ -131,6 +131,7 @@ export function ProjectsPage() {
                 <td><ProjectStateCell p={p} /></td>
                 <td><Text tone="muted">{p.description || '—'}</Text></td>
                 <td><Text mono>{p.resources}</Text></td>
+                <td><Text tone="muted">{p.isolated ? 'Its own' : 'Shared'}</Text></td>
                 <td><Text tone="muted">{new Date(p.createdAt).toLocaleDateString()}</Text></td>
                 <td>
                   <Inline gap={1} justify="end">
@@ -160,7 +161,7 @@ export function ProjectsPage() {
               <Textarea id="project-description" rows={3} value={description} onChange={(e) => setDescription(e.target.value)} />
             </Field>
             {editing !== 'new' && (
-              <Checkbox checked={live} onChange={(e) => setLive(e.target.checked)} label="Live: it holds the real data. Nothing can be copied over it, and its DNS names win." />
+              <Checkbox checked={live} onChange={(e) => setLive(e.target.checked)} label="Live: it holds the real data. Nothing can be copied over it, its databases, files and volumes can’t be deleted, and its DNS names win." />
             )}
             <Button type="submit" variant="dark" size="lg" block disabled={busy}>{busy ? 'Saving…' : editing === 'new' ? 'Create project' : 'Save'}</Button>
           </Form>

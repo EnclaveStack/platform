@@ -51,6 +51,8 @@ type Project struct {
 	State string `json:"state"`
 	// Live marks the project that holds the real data: nothing may be copied over it (ENV-07).
 	Live bool `json:"live"`
+	// Isolated projects have a network of their own; the others share one (ISO-06, ADR-068).
+	Isolated bool `json:"isolated"`
 	// Settled is false while resources or runs are still changing to the state; Waiting names them.
 	Settled bool     `json:"settled"`
 	Waiting []string `json:"waiting"`
@@ -84,6 +86,11 @@ func (k Kind) OffIn(state string) bool {
 		return slices.Contains(programKinds, k) || slices.Contains(dataServiceKinds, k)
 	}
 	return false
+}
+
+// KeepsData reports whether a kind has data of its own on its machine (L2-018 DAT-02).
+func (k Kind) KeepsData() bool {
+	return k == KindDatabase || k == KindCache || k == KindSearch || k == KindVolume || k == KindBucket
 }
 
 // ProjectList wraps projects.
@@ -1190,6 +1197,8 @@ func validateSecretSource(src SecretSource) []FieldError {
 const (
 	ActionTest    = "test"
 	ActionRefresh = "refresh"
+	// ActionStartEmpty makes a resource again whose data is gone (DAT-03).
+	ActionStartEmpty = "start-empty"
 )
 
 // TestOutcome is one target's answer to a test.

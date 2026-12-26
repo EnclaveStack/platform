@@ -178,7 +178,8 @@ func (rt *Router) EdgeStatus(ctx context.Context) engine.EdgeStatus { return rt.
 
 func (rt *Router) RootCA(ctx context.Context) ([]byte, error) { return rt.main().RootCA(ctx) }
 
-// StartJob runs on the job's machine, which WaitJob then reaches.
+// StartJob runs on the job's machine, which WaitJob then reaches. A run is on its network like any container:
+// until the other machines know its address, it can't reach what runs there (XNET-07).
 func (rt *Router) StartJob(ctx context.Context, run engine.JobRun) error {
 	machine := rt.Machines.MachineOf(ctx, run.ResourceID)
 	d, err := rt.driver(machine)
@@ -188,7 +189,9 @@ func (rt *Router) StartJob(ctx context.Context, run engine.JobRun) error {
 	rt.mu.Lock()
 	rt.runs[run.RunID] = machine
 	rt.mu.Unlock()
-	return d.StartJob(ctx, run)
+	err = d.StartJob(ctx, run)
+	rt.changed(&domain.Resource{ID: run.ResourceID}) // the other machines learn the run's address now, not at the next pass
+	return err
 }
 
 func (rt *Router) WaitJob(ctx context.Context, runID string, timeout time.Duration) (engine.JobResult, error) {

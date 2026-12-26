@@ -1,5 +1,5 @@
 import { RULES } from '../api/generated';
-import type { Placed, StackSpec, AlertSpec, ChannelSpec, DashboardSpec, LogExportSpec, SecretStoreSpec, AppSpec, BackupSpec, BucketGrant, BucketSpec, CacheSpec, CDNSpec, DatabaseSpec, DomainSpec, EmailSpec, FirewallRule, FirewallSpec, FunctionSpec, JobSpec, LoadBalancerSpec, NetworkSpec, QueueSpec, RecordSpec, Resource, SearchSpec, SnapshotSpec, TopicSpec, TranscoderSpec, TunnelSpec, Gate, VMSpec, VolumeMount, VolumeSpec, ZoneSpec } from '../api/types';
+import type { Placed, StackSpec, AlertSpec, ChannelSpec, DashboardSpec, LogExportSpec, SecretStoreSpec, AppSpec, BackupSpec, BucketGrant, BucketSpec, CacheSpec, CDNSpec, ContainerLimits, DatabaseSpec, DomainSpec, EmailSpec, FirewallRule, FirewallSpec, FunctionSpec, JobSpec, LoadBalancerSpec, NetworkSpec, QueueSpec, RecordSpec, Resource, SearchSpec, SnapshotSpec, TopicSpec, TranscoderSpec, TunnelSpec, Gate, VMSpec, VolumeMount, VolumeSpec, ZoneSpec } from '../api/types';
 
 // "Use from code" (CON-18): the CLI command and OpenTofu block that produce a resource as it is now,
 // so operators can move from clicks to code. Secret values are never included.
@@ -107,6 +107,15 @@ function gateHcl(g: Gate | undefined): string | null {
   if (g.passwordSecret) fields.push(`password_secret = ${hcl(g.passwordSecret)}`);
   if (g.openPaths?.length) fields.push(`open_paths = [${g.openPaths.map(hcl).join(', ')}]`);
   return `{ ${fields.join(', ')} }`;
+}
+
+/** The flags of what a container may use and do (L2-018). */
+function limitFlags(l: ContainerLimits): string[] {
+  return [...(l.cpus ? [`--cpus ${l.cpus}`] : []), ...(l.dockerPermissions ? ['--docker-permissions'] : [])];
+}
+
+function limitLines(l: ContainerLimits): string[] {
+  return [...(l.cpus ? [`  cpus = ${l.cpus}`] : []), ...(l.dockerPermissions ? ['  docker_permissions = true'] : [])];
 }
 
 /** The CLI command; resources outside the default project name theirs (CLI-37). */
@@ -372,6 +381,7 @@ function kindCommand(r: Resource): string {
       }
       if (f.timeoutSeconds && f.timeoutSeconds !== RULES.functionTimeoutDefault) parts.push(`--run-timeout ${f.timeoutSeconds}s`);
       if (f.memoryMiB && f.memoryMiB !== RULES.functionMemoryDefault) parts.push(`--memory ${f.memoryMiB}`);
+      parts.push(...limitFlags(f));
       if (f.concurrency && f.concurrency !== RULES.functionConcurrencyDefault) parts.push(`--concurrency ${f.concurrency}`);
       if (placementFlags(f)) parts.push(placementFlags(f).trim());
       parts.push(...bucketFlags(f.bucketAccess));
@@ -390,6 +400,7 @@ function kindCommand(r: Resource): string {
       if (j.timeoutSeconds && j.timeoutSeconds !== RULES.jobTimeoutDefault) parts.push(`--run-timeout ${j.timeoutSeconds}s`);
       if (j.overlap === 'allow') parts.push('--overlap allow');
       if (j.memoryMiB && j.memoryMiB !== RULES.appMemoryDefault) parts.push(`--memory ${j.memoryMiB}`);
+      parts.push(...limitFlags(j));
       if (placementFlags(j)) parts.push(placementFlags(j).trim());
       parts.push(...mountFlags(j.volumes));
       parts.push(...bucketFlags(j.bucketAccess));
@@ -486,6 +497,7 @@ function kindCommand(r: Resource): string {
       if (s.port) parts.push(`--port ${s.port}`);
       if (s.publish) parts.push('--publish');
       if (s.memoryMiB && s.memoryMiB !== 256) parts.push(`--memory ${s.memoryMiB}`);
+      parts.push(...limitFlags(s));
       for (const [k, v] of Object.entries(s.env ?? {})) parts.push(`--env ${sh(`${k}=${v}`)}`);
       for (const [k, v] of Object.entries(s.secretEnv ?? {})) parts.push(`--secret-env ${k}=${v}`);
       for (const c of s.command ?? []) parts.push(`--command ${sh(c)}`);
@@ -700,6 +712,7 @@ export function tofuBlock(r: Resource): string {
       const senv = hclMap(f.secretEnv);
       if (senv) lines.push(`  secret_env = ${senv}`);
       if (f.memoryMiB && f.memoryMiB !== RULES.functionMemoryDefault) lines.push(`  memory_mib = ${f.memoryMiB}`);
+      lines.push(...limitLines(f));
       if (f.timeoutSeconds && f.timeoutSeconds !== RULES.functionTimeoutDefault) lines.push(`  timeout_seconds = ${f.timeoutSeconds}`);
       if (f.concurrency && f.concurrency !== RULES.functionConcurrencyDefault) lines.push(`  concurrency = ${f.concurrency}`);
       if (f.triggers?.length) {
@@ -728,6 +741,7 @@ export function tofuBlock(r: Resource): string {
       if (j.timeoutSeconds && j.timeoutSeconds !== RULES.jobTimeoutDefault) lines.push(`  timeout_seconds = ${j.timeoutSeconds}`);
       if (j.overlap === 'allow') lines.push('  overlap = "allow"');
       if (j.memoryMiB && j.memoryMiB !== RULES.appMemoryDefault) lines.push(`  memory_mib = ${j.memoryMiB}`);
+      lines.push(...limitLines(j));
       placement(j);
       const jm = mountsHcl(j.volumes);
       if (jm) lines.push(jm);
@@ -914,6 +928,7 @@ export function tofuBlock(r: Resource): string {
       if (s.port) lines.push(`  port = ${s.port}`);
       if (s.publish) lines.push('  publish = true');
       if (s.memoryMiB && s.memoryMiB !== 256) lines.push(`  memory_mib = ${s.memoryMiB}`);
+      lines.push(...limitLines(s));
       if (s.command?.length) lines.push(`  command = [${s.command.map(hcl).join(', ')}]`);
       const env = hclMap(s.env);
       if (env) lines.push(`  env = ${env}`);

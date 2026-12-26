@@ -92,6 +92,19 @@ func requireTools(t *testing.T, tools ...string) {
 	}
 }
 
+// removeVolumes removes engine volumes as someone who means it would: the keeper (ADR-070) goes first. A server
+// that still runs puts the keeper back.
+func removeVolumes(names ...string) error {
+	out, _ := exec.Command("docker", "ps", "-aq", "--filter", "name=^/es-system-keeper-").Output()
+	for _, id := range strings.Fields(string(out)) {
+		_ = exec.Command("docker", "rm", "-f", id).Run()
+	}
+	if out, err := exec.Command("docker", append([]string{"volume", "rm", "-f"}, names...)...).CombinedOutput(); err != nil {
+		return fmt.Errorf("remove %v: %w %s", names, err, out)
+	}
+	return nil
+}
+
 func freePort(t *testing.T) int {
 	t.Helper()
 	l, err := net.Listen("tcp", "127.0.0.1:0")
@@ -250,7 +263,7 @@ func TestEveryKindWorksForRealThroughTheCLI(t *testing.T) {
 			cli(t, s, token, "", "delete", kr[0], kr[1], "--yes", "--wait", "--timeout", "3m")
 		}
 		_ = exec.Command("docker", "rm", "-f", "es-system-objectstore").Run()
-		_ = exec.Command("docker", "volume", "rm", "-f", "es-system-objectstore-data").Run()
+		_ = removeVolumes("es-system-objectstore-data")
 	})
 
 	mustCLI(t, s, token, "", "db", "create", db, "--wait", "--timeout", "5m")

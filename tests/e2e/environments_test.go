@@ -246,10 +246,15 @@ INSERT INTO users (email) VALUES ('ada@example.com'), ('bob@example.com'); INSER
 	}
 }
 
-// deleteProject deletes everything in a project the test made, dependents first, and then the project.
+// deleteProject deletes everything in a project the test made, dependents first, and then the project. Nothing
+// that holds data can be deleted in a live project (DAT-04), so the mark goes first.
 func deleteProject(t *testing.T, c *client.Client, project string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
+	live := false
+	if _, err := c.UpdateProject(ctx, project, api.UpdateProject{Live: &live}); err != nil && !client.IsNotFound(err) {
+		t.Errorf("take the live mark off %s: %v", project, err)
+	}
 	in := c.InProject(project)
 	for ctx.Err() == nil {
 		all, err := in.ListAll(ctx, client.ListOptions{})

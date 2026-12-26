@@ -31,7 +31,14 @@ func (d *Driver) EnsureNetwork(ctx context.Context, in engine.NetworkInput) (eng
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if f := d.faults[in.Resource.Name]; f != nil && f.Permanent {
-		return nil, engine.Permanent(fmt.Errorf("%s overlaps a network on this machine that EnclaveStack doesn't manage (injected fault)", in.Spec.CIDR))
+		return nil, engine.RangeTaken(in.Spec.CIDR, "injected fault")
+	}
+	if p, ok := api.ParseCIDR(in.Spec.CIDR); ok {
+		for _, t := range d.takenRanges {
+			if t.Overlaps(p) {
+				return nil, engine.RangeTaken(in.Spec.CIDR, "used outside EnclaveStack")
+			}
+		}
 	}
 	name := engine.DockerNetwork(in.Resource.Project, in.Resource.Name)
 	if n := d.networks[name]; n != nil && n.id != in.Resource.ID {
@@ -40,6 +47,13 @@ func (d *Driver) EnsureNetwork(ctx context.Context, in engine.NetworkInput) (eng
 	d.networks[name] = &network{id: in.Resource.ID, spec: in.Spec}
 	cidr, _ := api.ParseCIDR(in.Spec.CIDR)
 	return engine.Outputs{"dockerNetwork": name, "gateway": cidr.Addr().Next().String()}, nil
+}
+
+// TakeRange simulates a network of another program.
+func (d *Driver) TakeRange(cidr string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.takenRanges = append(d.takenRanges, netip.MustParsePrefix(cidr))
 }
 
 // DeleteNetwork implements engine.Driver.
