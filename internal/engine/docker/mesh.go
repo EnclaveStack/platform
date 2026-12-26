@@ -112,7 +112,7 @@ func meshHelperConfig(cfg engine.MeshConfig, nets map[string]string) mesh.Config
 	}
 	slices.Sort(names)
 	for _, n := range names {
-		out.Networks = append(out.Networks, mesh.Network{CIDR: nets[n]})
+		out.Networks = append(out.Networks, mesh.Network{CIDR: nets[n], MAC: mesh.MAC(n)})
 	}
 	return out
 }
@@ -211,7 +211,8 @@ func (d *Driver) ensureMeshContainer(ctx context.Context, cfg engine.MeshConfig)
 	return nil
 }
 
-// meshEndpoint is the mesh's place on a network: its fixed MAC, and an address of this machine's pool.
+// meshEndpoint is the mesh's place on a network: an address of this machine's pool, and its fixed MAC, which
+// Docker keeps only for the network a container is created on; the helper sets it on the others.
 func (d *Driver) meshEndpoint(ctx context.Context, net string) (*network.EndpointSettings, error) {
 	ep := &network.EndpointSettings{MacAddress: mesh.MAC(net)}
 	addr, err := d.poolAddress(ctx, net, "")
@@ -365,7 +366,9 @@ func (d *Driver) createStandIn(ctx context.Context, name string, s engine.StandI
 		Resources: container.Resources{Memory: 16 << 20},
 	}
 	netCfg := &network.NetworkingConfig{EndpointsConfig: map[string]*network.EndpointSettings{
-		s.Network: {Aliases: s.Aliases, IPAMConfig: &network.EndpointIPAMConfig{IPv4Address: s.Address}}}}
+		// The same hardware address whenever this address has a stand-in: containers here remember it, and would
+		// send to one that was replaced until they ask again.
+		s.Network: {Aliases: s.Aliases, MacAddress: mesh.MAC(s.Network + "/" + s.Address), IPAMConfig: &network.EndpointIPAMConfig{IPv4Address: s.Address}}}}
 	cctx, cancel := context.WithTimeout(ctx, stepTimeout)
 	_, err = d.cli.ContainerCreate(cctx, cfg, host, netCfg, nil, name)
 	cancel()
@@ -436,6 +439,10 @@ func (d *Driver) NetworkEndpoints(ctx context.Context) ([]engine.NetworkInfo, er
 	if err != nil {
 		return nil, d.classify(fmt.Errorf("list networks: %w", err))
 	}
+	waiting, err := d.waitingRuns(ctx)
+	if err != nil {
+		return nil, err
+	}
 	var out []engine.NetworkInfo
 	for _, summary := range list {
 		if summary.Name != engine.NetworkName && summary.Labels[LabelKind] != string(api.KindNetwork) {
@@ -473,14 +480,44 @@ func (d *Driver) NetworkEndpoints(ctx context.Context) ([]engine.NetworkInfo, er
 					m.Aliases = append(slices.Clone(e.Aliases), e.DNSNames...)
 				}
 			}
+			if c.Config.Labels[LabelRun] != "" {
+				m.Aliases = nil // the same as before it started (waitingRuns), so its stand-ins stay
+			}
 			m.Aliases = append(m.Aliases, ep.Name)
 			slices.Sort(m.Aliases)
 			m.Aliases = slices.Compact(m.Aliases)
 			info.Members = append(info.Members, m)
 		}
+		info.Members = append(info.Members, waiting[n.Name]...)
 		out = append(out, info)
 	}
 	slices.SortFunc(out, func(a, b engine.NetworkInfo) int { return strings.Compare(a.Name, b.Name) })
+	return out, nil
+}
+
+// waitingRuns are the runs that have an address but haven't started, by network: Docker lists them in no
+// network yet, and the other machines must know them before they start.
+func (d *Driver) waitingRuns(ctx context.Context) (map[string][]engine.NetworkMember, error) {
+	lctx, cancel := context.WithTimeout(ctx, stepTimeout)
+	defer cancel()
+	list, err := d.cli.ContainerList(lctx, container.ListOptions{All: true, Filters: filters.NewArgs(
+		filters.Arg("label", LabelManaged+"=true"), filters.Arg("label", LabelRun), filters.Arg("status", "created"))})
+	if err != nil {
+		return nil, d.classify(fmt.Errorf("list runs that wait: %w", err))
+	}
+	out := map[string][]engine.NetworkMember{}
+	for _, c := range list {
+		if c.NetworkSettings == nil {
+			continue
+		}
+		name := strings.TrimPrefix(firstName(c.Names), "/")
+		for net, ep := range c.NetworkSettings.Networks {
+			if ep.IPAMConfig != nil && ep.IPAMConfig.IPv4Address != "" {
+				out[net] = append(out[net], engine.NetworkMember{Container: name, Address: ep.IPAMConfig.IPv4Address,
+					ResourceID: c.Labels[LabelResourceID], Aliases: []string{name}})
+			}
+		}
+	}
 	return out, nil
 }
 

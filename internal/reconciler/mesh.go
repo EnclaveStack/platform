@@ -216,6 +216,15 @@ func (r *Reconciler) applyMesh(ctx context.Context, m engine.MeshMember, cfg eng
 	return nil
 }
 
+// networkMade tells the meshes about a network that now exists. They were configured with it before it did,
+// so an unchanged configuration has to be sent again for them to join it.
+func (r *Reconciler) networkMade() {
+	r.mesh.mu.Lock()
+	clear(r.mesh.applied)
+	r.mesh.mu.Unlock()
+	r.MeshChanged()
+}
+
 // disableMesh takes the mesh away from the main machine when it is the only one again.
 func (r *Reconciler) disableMesh(ctx context.Context, members []engine.MeshMember) error {
 	r.mesh.mu.Lock()

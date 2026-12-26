@@ -30,7 +30,7 @@ func (r *Reconciler) ensureNetwork(ctx context.Context, res *domain.Resource, re
 		return nil, err
 	}
 	report.Step("network", api.StepDone)
-	r.MeshChanged() // the meshes join it
+	r.networkMade() // the meshes join it
 	report.Step("attach", api.StepDone)
 	return out, nil
 }

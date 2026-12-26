@@ -52,6 +52,9 @@ func (d *Driver) JobRunOf(runID string) (engine.JobRun, bool) {
 
 // StartJob implements engine.Driver.
 func (d *Driver) StartJob(ctx context.Context, run engine.JobRun) error {
+	if run.CreateOnly {
+		return nil
+	}
 	if err := d.Ping(ctx); err != nil {
 		return err
 	}

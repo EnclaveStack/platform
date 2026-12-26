@@ -94,7 +94,7 @@ func (r *Reconciler) makeProjectNetwork(ctx context.Context, n store.ProjectNetw
 		return err
 	}
 	r.projectNets[n.Project] = true
-	r.MeshChanged()
+	r.networkMade()
 	return nil
 }
 

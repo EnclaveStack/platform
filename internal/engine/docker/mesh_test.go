@@ -20,6 +20,7 @@ import (
 	"github.com/enclavestack/platform/internal/domain"
 	"github.com/enclavestack/platform/internal/engine"
 	"github.com/enclavestack/platform/internal/firewall"
+	"github.com/enclavestack/platform/internal/mesh"
 	"github.com/enclavestack/platform/internal/vmlink"
 	"github.com/enclavestack/platform/pkg/api"
 )
@@ -215,6 +216,26 @@ func TestMeshBetweenTwoEngines(t *testing.T) {
 	if _, err := b.ConfigureMesh(ctx, cfgOf(b, portB, []engine.MeshPeer{{PublicKey: stA.PublicKey, Endpoint: fmt.Sprintf("%s:%d", gw, portA), Addresses: ipsA}}, sisA)); err != nil {
 		t.Fatalf("B with its peer: %v", err)
 	}
+
+	// The mesh has the hardware address stand-ins send to on every network, also those it joined later and
+	// after a restart. Docker ignores the one it is given there, so packets for the other machine were lost.
+	hasMACs := func(when string) {
+		t.Helper()
+		var out string
+		for deadline := time.Now().Add(30 * time.Second); time.Now().Before(deadline); time.Sleep(500 * time.Millisecond) {
+			res, err := a.exec(ctx, MeshName, []string{"ip", "-o", "link"}, nil)
+			if err == nil && strings.Contains(res.Output, mesh.MAC(engine.NetworkName)) && strings.Contains(res.Output, mesh.MAC(netName)) {
+				return
+			}
+			out = fmt.Sprint(res, err)
+		}
+		t.Fatalf("%s, the mesh lacks %s or %s: %s", when, mesh.MAC(engine.NetworkName), mesh.MAC(netName), out)
+	}
+	hasMACs("configured")
+	if err := a.cli.ContainerRestart(ctx, MeshName, container.StopOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	hasMACs("restarted")
 
 	// By name and by address, from A to B (XNET-01). B's answer is a one-connection-at-a-time nc loop that
 	// its health checks also reach, so a connection can close empty: try until B answers.

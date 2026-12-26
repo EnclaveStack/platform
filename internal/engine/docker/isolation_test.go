@@ -4,6 +4,7 @@ package docker
 
 import (
 	"context"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -291,5 +292,59 @@ func TestHelperImagesAreBuiltAgainAfterACleanUp(t *testing.T) {
 		if ok, err := d.ImageExists(ctx, h.tag); err != nil || !ok {
 			t.Errorf("%s: %v %v", name, ok, err)
 		}
+	}
+}
+
+// A run's address is known to the other machines before it starts (XNET-07).
+func TestARunThatWaitsIsListedWithItsAddress(t *testing.T) {
+	d := newDriver(t)
+	ctx := context.Background()
+	n := &domain.Resource{ID: "net_" + suffix(), Kind: api.KindNetwork, Name: "it-wait-" + suffix(), Generation: 1}
+	if _, err := d.EnsureNetwork(ctx, engine.NetworkInput{Resource: n, Spec: api.NetworkSpec{CIDR: "10.211.44.0/24"}}); err != nil {
+		t.Fatal(err)
+	}
+	net := engine.DockerNetwork(n.Project, n.Name)
+	run := engine.JobRun{RunID: "run_" + suffix(), ResourceID: "job_" + suffix(), Name: "wait", Image: "busybox:1.37", Command: []string{"sleep", "3"},
+		MemoryMiB: 64, Placement: engine.Placement{Network: net, Subnet: "10.211.44.0/24"}, CreateOnly: true}
+	t.Cleanup(func() {
+		_ = d.remove(ctx, jobContainerName(run))
+		_ = d.DeleteNetwork(ctx, n)
+	})
+	if err := d.StartJob(ctx, run); err != nil {
+		t.Fatal(err)
+	}
+	c, err := d.inspect(ctx, jobContainerName(run))
+	if err != nil || c == nil || c.State.Status != "created" {
+		t.Fatalf("the run already started: %+v %v", c, err)
+	}
+	member := func() (out engine.NetworkMember) {
+		t.Helper()
+		infos, err := d.NetworkEndpoints(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, i := range infos {
+			for _, m := range i.Members {
+				if i.Name == net && m.Container == jobContainerName(run) {
+					out = m
+				}
+			}
+		}
+		return out
+	}
+	waiting := member()
+	if !strings.HasPrefix(waiting.Address, "10.211.44.") {
+		t.Fatalf("the waiting run isn't listed: %+v", waiting)
+	}
+	run.CreateOnly = false
+	if err := d.StartJob(ctx, run); err != nil {
+		t.Fatal(err)
+	}
+	// Nothing about it changes when it starts, or the other machines would replace its stand-ins.
+	if running := member(); !reflect.DeepEqual(running, waiting) {
+		t.Errorf("waiting %+v, running %+v", waiting, running)
+	}
+	if res, err := d.WaitJob(ctx, run.RunID, time.Minute); err != nil || res.ExitCode != 0 {
+		t.Errorf("%+v %v", res, err)
 	}
 }

@@ -344,6 +344,9 @@ type JobRun struct {
 	// CPUs is the limit, 0 for none; DockerPermissions keeps Docker's defaults (ADR-069).
 	CPUs              float64
 	DockerPermissions bool
+	// CreateOnly makes the container and its address but doesn't start it. A second call without it does. In
+	// between, the other machines learn the address (XNET-07).
+	CreateOnly bool
 }
 
 // JobResult is how a run ended. Output is the last OutputLimit bytes, stdout and stderr interleaved.

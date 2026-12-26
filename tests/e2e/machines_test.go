@@ -138,18 +138,6 @@ func TestTwoMachines(t *testing.T) {
 		}
 		return s.code != "" && err == nil && res.StatusCode == http.StatusOK
 	})
-	t.Cleanup(func() {
-		if t.Failed() {
-			out, _ := exec.Command("docker", "logs", srv).CombinedOutput()
-			var keep []string
-			for _, l := range strings.Split(string(out), "\n") {
-				if !strings.Contains(l, `"msg":"request"`) {
-					keep = append(keep, l)
-				}
-			}
-			t.Logf("server log (without requests):\n%s", tail(strings.Join(keep, "\n"), 80))
-		}
-	})
 	_, c := setupAndToken(t, s)
 	// The server runs in a container, so the main machine's name comes from the container's host name, not
 	// this computer's (MCH-01): ask the server.
@@ -208,6 +196,20 @@ func TestTwoMachines(t *testing.T) {
 		for _, n := range []string{"es-net-shop", ownNetwork} {
 			_ = exec.Command("docker", "network", "disconnect", "-f", n, "es-system-probe").Run()
 			_ = exec.Command("docker", "network", "rm", n).Run()
+		}
+	})
+
+	// Clean-ups run last first: the log is read before the server goes.
+	t.Cleanup(func() {
+		if t.Failed() {
+			out, _ := exec.Command("docker", "logs", srv).CombinedOutput()
+			var keep []string
+			for _, l := range strings.Split(string(out), "\n") {
+				if !strings.Contains(l, `"msg":"request"`) {
+					keep = append(keep, l)
+				}
+			}
+			t.Logf("server log (without requests):\n%s", tail(strings.Join(keep, "\n"), 80))
 		}
 	})
 
@@ -285,9 +287,13 @@ func TestTwoMachines(t *testing.T) {
 	}
 	pages := inBlog(api.KindCache, "pages", api.CacheSpec{Engine: api.CacheEngine, Version: api.CacheVersion, Placed: api.Placed{Machine: "rack-1"}})
 	ask := []string{"sh", "-c", fmt.Sprintf("timeout 5 redis-cli -h %v ping", pages.Outputs[engine.OutputPrivateIP])}
-	near := inBlog(api.KindJob, "near", api.JobSpec{Schedule: "0 0 1 1 *", Image: "redis:7", Command: ask, Placed: api.Placed{Machine: mainName}})
-	if d := runJob(t, c, near.ID); d.Status != "succeeded" || !strings.Contains(d.OutputTail, "PONG") {
-		t.Fatalf("a project's network across machines: %s %s %s", d.Status, d.Message, d.OutputTail)
+	// Each run is a new container with little time: the other machine must know it before it starts (XNET-07).
+	quick := []string{"sh", "-c", fmt.Sprintf("timeout 3 redis-cli -h %v ping", pages.Outputs[engine.OutputPrivateIP])}
+	near := inBlog(api.KindJob, "near", api.JobSpec{Schedule: "0 0 1 1 *", Image: "redis:7", Command: quick, Placed: api.Placed{Machine: mainName}})
+	for i := range 3 {
+		if d := runJob(t, c, near.ID); d.Status != "succeeded" || !strings.Contains(d.OutputTail, "PONG") {
+			t.Fatalf("a project's network across machines, run %d: %s %s %s", i+1, d.Status, d.Message, d.OutputTail)
+		}
 	}
 	for _, m := range []string{mainName, "rack-1"} {
 		far := create(api.KindJob, "far-"+m[:4], api.JobSpec{Schedule: "0 0 1 1 *", Image: "redis:7", Command: ask, Placed: api.Placed{Machine: m}})

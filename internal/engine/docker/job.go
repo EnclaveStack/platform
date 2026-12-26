@@ -70,6 +70,9 @@ func (d *Driver) StartJob(ctx context.Context, run engine.JobRun) error {
 	} else if c.State != nil && c.State.Status != "created" {
 		return nil // already started (or finished): WaitJob takes it from here
 	}
+	if run.CreateOnly {
+		return nil
+	}
 	return d.start(ctx, name)
 }
 

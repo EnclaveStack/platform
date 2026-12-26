@@ -12,7 +12,8 @@ All notable changes to `platform` are recorded here. Every change — code, docs
   - **Lost data isn't replaced by an empty database** (DAT-02, DAT-03). The resource fails and says what happened. `enclave start-empty` or **Start empty** goes on without the data. CON-97, CLI-80.
   - **Nothing that holds data can be deleted in a live project** (DAT-04) until the mark is taken away: `enclave project update NAME --live=false`, a new flag. This also stops `enclave up --prune` there.
 
-- **Fixed: a job couldn't reach another machine in its first seconds.** With several machines, a job's run was announced to the others only at the next pass, up to 5 seconds later, so a short command failed. It is announced when it starts. Found by `TestTwoMachines`.
+- **Fixed: containers sometimes couldn't reach a resource on another machine.** On every network but the default one, the mesh container didn't have the hardware address that stand-ins send to: Docker accepts one when a container joins another network, but ignores it. A container that learned the stand-in's address first got no answer. The mesh now sets the address itself, also after a restart, and a stand-in that is made again keeps its own. Found by `TestTwoMachines`.
+- **Fixed: a job couldn't reach another machine in its first seconds.** With several machines, a job's run was announced to the others only at the next pass, up to 5 seconds later, so a short command failed. Now its container is made, the other machines learn its address, and then it starts. The same goes for functions. Found by `TestTwoMachines`.
 
 - **Bring a product from another cloud, part 1 (2026-12-25, `L2-017`).** The first part of portable environments, each from the console, the CLI and OpenTofu.
   - **Durable caches** (RED-*, ADR-061). A cache's `mode` is `cache` (the default, as before) or `durable`: nothing is evicted, and writes are refused when it's full. For queues, sessions and locks. CON-89, CLI-65, TF-59.
