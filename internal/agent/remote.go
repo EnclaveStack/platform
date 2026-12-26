@@ -476,6 +476,31 @@ func (m *Remote) Restore(ctx context.Context, in engine.EnsureInput, src io.Read
 	return m.writeCall(ctx, pathDriver+"Restore", wi, src)
 }
 
+func (m *Remote) Contents(ctx context.Context, in engine.EnsureInput) ([]api.CopyPart, error) {
+	wi, err := toWireInput(in)
+	if err != nil {
+		return nil, err
+	}
+	return call[[]api.CopyPart](ctx, m, pathDriver+"Contents", wi)
+}
+
+func (m *Remote) DumpMasked(ctx context.Context, in engine.EnsureInput, rules api.CopyRules, w io.Writer) ([]api.CopyPart, error) {
+	wi, err := toWireInput(in)
+	if err != nil {
+		return nil, err
+	}
+	var parts []api.CopyPart
+	return parts, m.readStream(ctx, pathDriver+"DumpMasked", maskedArgs{In: wi, Rules: rules}, w, &parts)
+}
+
+func (m *Remote) Empty(ctx context.Context, in engine.EnsureInput) error {
+	wi, err := toWireInput(in)
+	if err != nil {
+		return err
+	}
+	return m.driverCall(ctx, "Empty", wi)
+}
+
 func (m *Remote) EnsureVolume(ctx context.Context, r *domain.Resource) error {
 	return m.driverCall(ctx, "EnsureVolume", resourceArgs{R: bare(r)})
 }

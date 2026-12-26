@@ -318,6 +318,31 @@ func (rt *Router) Restore(ctx context.Context, in engine.EnsureInput, src io.Rea
 	return err
 }
 
+// Contents, DumpMasked and Empty work on the data's machine (ADR-066).
+func (rt *Router) Contents(ctx context.Context, in engine.EnsureInput) ([]api.CopyPart, error) {
+	d, err := rt.of(in.Resource)
+	if err != nil {
+		return nil, err
+	}
+	return d.Contents(ctx, in)
+}
+
+func (rt *Router) DumpMasked(ctx context.Context, in engine.EnsureInput, rules api.CopyRules, w io.Writer) ([]api.CopyPart, error) {
+	d, err := rt.of(in.Resource)
+	if err != nil {
+		return nil, err
+	}
+	return d.DumpMasked(ctx, in, rules, w)
+}
+
+func (rt *Router) Empty(ctx context.Context, in engine.EnsureInput) error {
+	d, err := rt.of(in.Resource)
+	if err != nil {
+		return err
+	}
+	return d.Empty(ctx, in)
+}
+
 func (rt *Router) EnsureVolume(ctx context.Context, r *domain.Resource) error {
 	d, err := rt.of(r)
 	if err != nil {

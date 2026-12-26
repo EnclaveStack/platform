@@ -12,7 +12,7 @@ import (
 
 // Preview limits and defaults.
 const (
-	PreviewTTLMin, PreviewTTLMax, PreviewTTLDefault          = 1, 720, 72
+	PreviewTTLMin, PreviewTTLMax, PreviewTTLDefault             = 1, 720, 72
 	PreviewMaxActiveMin, PreviewMaxActiveMax, PreviewMaxDefault = 1, 20, 5
 	// HookBodyMax bounds a Git webhook's body.
 	HookBodyMax = 1 << 20

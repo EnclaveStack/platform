@@ -57,6 +57,8 @@ const (
 	LocalhostSuffix        = ".localhost"
 
 	JobTimeoutMin, JobTimeoutMax, JobTimeoutDefault = 1, 86400, 3600
+	// L2-017 BFD-01.
+	BeforeDeployTimeoutMin, BeforeDeployTimeoutMax, BeforeDeployTimeoutDefault = 1, 1800, 600
 
 	GitURLMaxLen, GitRefMaxLen, BuildArgsMax = 512, 255, 50
 	GitDockerfileDefault, GitContextDefault  = "Dockerfile", "."
@@ -167,6 +169,9 @@ func normalizeSpec(kind Kind, raw json.RawMessage) (any, []FieldError, error) {
 		if s.Replicas == 0 {
 			s.Replicas = ReplicasDefault
 		}
+		if b := s.BeforeDeploy; b != nil && b.TimeoutSeconds == 0 {
+			b.TimeoutSeconds = BeforeDeployTimeoutDefault
+		}
 		if g := s.Source; g != nil {
 			if g.Dockerfile == "" {
 				g.Dockerfile = GitDockerfileDefault
@@ -217,12 +222,18 @@ func normalizeSpec(kind Kind, raw json.RawMessage) (any, []FieldError, error) {
 		if s.MaxMemoryMiB == 0 {
 			s.MaxMemoryMiB = CacheMemoryDefault
 		}
+		if s.Mode == "" {
+			s.Mode = CacheModeCache
+		}
 		var errs []FieldError
 		if s.Engine != CacheEngine {
 			errs = append(errs, FieldError{Field: "spec.engine", Code: FieldNotAllowed, Message: "Only redis is supported."})
 		}
 		if s.Version != CacheVersion {
 			errs = append(errs, FieldError{Field: "spec.version", Code: FieldNotAllowed, Message: "Only version 7 is supported."})
+		}
+		if !slices.Contains(CacheModes, s.Mode) {
+			errs = append(errs, FieldError{Field: "spec.mode", Code: FieldNotAllowed, Message: "Choose cache or durable."})
 		}
 		if s.MaxMemoryMiB < CacheMemoryMinMiB || s.MaxMemoryMiB > CacheMemoryMaxMiB {
 			errs = append(errs, FieldError{Field: "spec.maxMemoryMiB", Code: FieldOutOfRange, Message: fmt.Sprintf("Use %d–%d MiB.", CacheMemoryMinMiB, CacheMemoryMaxMiB)})
@@ -233,7 +244,7 @@ func normalizeSpec(kind Kind, raw json.RawMessage) (any, []FieldError, error) {
 		if err := DecodeStrict(raw, &s); err != nil {
 			return nil, nil, err
 		}
-		return s, nil, nil
+		return s, validateBucket(s), nil
 	case KindDomain:
 		var s DomainSpec
 		if err := DecodeStrict(raw, &s); err != nil {
@@ -485,6 +496,12 @@ func validateApp(s AppSpec) []FieldError {
 		errs = append(errs, FieldError{Field: "spec.strategy", Code: FieldNotAllowed, Message: "Choose rolling or recreate."})
 	}
 	errs = append(errs, validateHealthCheck(s)...)
+	errs = append(errs, validateBeforeDeploy(s.BeforeDeploy)...)
+	if s.ImageCredentialsSecret != "" && s.Source != nil && (s.BeforeDeploy == nil || s.BeforeDeploy.Image == "") {
+		errs = append(errs, FieldError{Field: "spec.imageCredentialsSecret", Code: FieldNotAllowed, Message: "An app built from Git pulls no image of its own. Remove the image credentials."})
+	} else {
+		errs = append(errs, validateImageCredentials(s.ImageCredentialsSecret)...)
+	}
 	errs = append(errs, validatePreviews(s)...)
 	errs = append(errs, validateEnv(s.Env, s.SecretEnv)...)
 	errs = append(errs, validateBucketAccess(s.BucketAccess, s.Env, s.SecretEnv)...)
@@ -496,6 +513,36 @@ func validateApp(s AppSpec) []FieldError {
 		errs = append(errs, FieldError{Field: "spec.replicas", Code: FieldNotAllowed, Message: "An app that publishes a host port runs one replica. Use a load balancer or a domain to serve several."})
 	}
 	return append(errs, validateMounts(s.Volumes)...)
+}
+
+// validateBeforeDeploy checks an app's before-deploy step (L3-002 §19.3).
+func validateBeforeDeploy(b *BeforeDeploy) []FieldError {
+	if b == nil {
+		return nil
+	}
+	var errs []FieldError
+	if len(b.Command) == 0 {
+		errs = append(errs, FieldError{Field: "spec.beforeDeploy.command", Code: FieldRequired, Message: "Enter the command to run before each deploy."})
+	}
+	for _, e := range validateCommand(b.Command) {
+		e.Field = strings.Replace(e.Field, "spec.command", "spec.beforeDeploy.command", 1)
+		errs = append(errs, e)
+	}
+	if b.TimeoutSeconds < BeforeDeployTimeoutMin || b.TimeoutSeconds > BeforeDeployTimeoutMax {
+		errs = append(errs, FieldError{Field: "spec.beforeDeploy.timeoutSeconds", Code: FieldOutOfRange, Message: fmt.Sprintf("Use %d–%d seconds.", BeforeDeployTimeoutMin, BeforeDeployTimeoutMax)})
+	}
+	if b.Image != "" {
+		errs = append(errs, validateImage(b.Image, "spec.beforeDeploy.image")...)
+	}
+	return errs
+}
+
+// validateImageCredentials checks the name of an image credentials secret (L3-002 §19.2).
+func validateImageCredentials(name string) []FieldError {
+	if name != "" && ValidateName(name) != nil {
+		return []FieldError{{Field: "spec.imageCredentialsSecret", Code: FieldInvalidFormat, Message: "Name an existing secret."}}
+	}
+	return nil
 }
 
 // validateGitSource checks a source app's repository settings (L3-002 §6.5).
@@ -621,6 +668,11 @@ func validateJob(s JobSpec) []FieldError {
 	}
 	errs = append(errs, validateCommand(s.Command)...)
 	errs = append(errs, validateEnv(s.Env, s.SecretEnv)...)
+	if s.App != "" && s.ImageCredentialsSecret != "" {
+		errs = append(errs, FieldError{Field: "spec.imageCredentialsSecret", Code: FieldNotAllowed, Message: "A job that runs as an app uses the app's image credentials."})
+	} else {
+		errs = append(errs, validateImageCredentials(s.ImageCredentialsSecret)...)
+	}
 	if s.App != "" && len(s.BucketAccess) > 0 {
 		errs = append(errs, FieldError{Field: "spec.bucketAccess", Code: FieldNotAllowed, Message: "A job that runs as an app uses the app's bucket access."})
 	} else {
@@ -643,9 +695,23 @@ func validateJob(s JobSpec) []FieldError {
 	return append(errs, validateMounts(s.Volumes)...)
 }
 
+func validateBucket(s BucketSpec) []FieldError {
+	if s.External == nil {
+		return nil
+	}
+	errs := validateS3(*s.External, "spec.external")
+	if s.Versioning {
+		errs = append(errs, FieldError{Field: "spec.versioning", Code: FieldNotAllowed, Message: "Versioning of a bucket outside EnclaveStack is set where the bucket lives."})
+	}
+	return errs
+}
+
 func validateBackup(s BackupSpec) []FieldError {
 	var errs []FieldError
 	sources := 0
+	if s.Source.ControlPlane {
+		sources++
+	}
 	for _, n := range []string{s.Source.Database, s.Source.Cache, s.Source.Volume} {
 		if n != "" {
 			sources++
@@ -653,7 +719,7 @@ func validateBackup(s BackupSpec) []FieldError {
 	}
 	switch src := s.Source; {
 	case sources != 1:
-		errs = append(errs, FieldError{Field: "spec.source", Code: FieldExactlyOne, Message: "Back up one database, one cache or one volume."})
+		errs = append(errs, FieldError{Field: "spec.source", Code: FieldExactlyOne, Message: "Back up one database, one cache, one volume or this control plane."})
 	case ValidateName(src.Name()) != nil:
 		errs = append(errs, FieldError{Field: "spec.source", Code: FieldInvalidFormat, Message: "Name an existing database, cache or volume."})
 	}
@@ -664,6 +730,12 @@ func validateBackup(s BackupSpec) []FieldError {
 		errs = append(errs, FieldError{Field: "spec.destination.bucket", Code: FieldInvalidFormat, Message: "Name an existing bucket."})
 	case d.S3 != nil:
 		errs = append(errs, validateS3(*d.S3, "spec.destination.s3")...)
+	}
+	switch {
+	case s.EncryptionSecret == "" && s.Source.ControlPlane:
+		errs = append(errs, FieldError{Field: "spec.encryptionSecret", Code: FieldRequired, Message: "A control plane's backup holds every secret, so it is always encrypted. Name the secret holding its passphrase."})
+	case s.EncryptionSecret != "" && ValidateName(s.EncryptionSecret) != nil:
+		errs = append(errs, FieldError{Field: "spec.encryptionSecret", Code: FieldInvalidFormat, Message: "Name an existing secret holding the passphrase."})
 	}
 	if !backupPrefixPattern.MatchString(s.Prefix) || strings.Contains(s.Prefix, "..") || strings.Contains(s.Prefix, "//") {
 		errs = append(errs, FieldError{Field: "spec.prefix", Code: FieldInvalidFormat, Message: "Use lowercase letters, digits, /, _ or -, up to 100 characters."})
@@ -936,6 +1008,11 @@ func ImmutableViolations(kind Kind, before, after any) []FieldError {
 		b, a := before.(StackSpec), after.(StackSpec)
 		if b.Template != a.Template || b.TemplateBody != a.TemplateBody {
 			return []FieldError{{Field: "spec.template", Code: FieldImmutable, Message: "A stack's template can't change. Change its version or parameters, or make a new stack."}}
+		}
+	case KindBucket:
+		b, a := before.(BucketSpec).External, after.(BucketSpec).External
+		if (b == nil) != (a == nil) || (b != nil && (b.Endpoint != a.Endpoint || b.Region != a.Region || b.Bucket != a.Bucket)) {
+			return []FieldError{{Field: "spec.external", Code: FieldImmutable, Message: "Where a bucket lives can't change. Create a new bucket instead."}}
 		}
 	case KindBackup:
 		if before.(BackupSpec).Source != after.(BackupSpec).Source {

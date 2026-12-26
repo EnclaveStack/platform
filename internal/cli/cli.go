@@ -99,11 +99,13 @@ type app struct {
 	reader  *bufio.Reader
 	// newClient is replaceable in tests.
 	newClient func(server, token string) *client.Client
+	// runTool runs launchctl or systemctl; replaceable in tests.
+	runTool func(args []string) error
 }
 
 // Run executes args and returns the exit code.
 func Run(ctx context.Context, args []string, io IO) int {
-	a := &app{io: io, newClient: client.New, reader: bufio.NewReader(io.In)}
+	a := &app{io: io, newClient: client.New, runTool: runCommand, reader: bufio.NewReader(io.In)}
 	root := a.root()
 	root.SetArgs(args)
 	root.SetIn(io.In)
@@ -124,6 +126,12 @@ func Main() {
 	os.Exit(code)
 }
 
+// inContext puts text in place of inner's own words inside err, keeping what was said around it: which
+// resource, in which environment, and what became of the rest.
+func inContext(err, inner error, text string) string {
+	return strings.Replace(err.Error(), inner.Error(), text, 1)
+}
+
 func (a *app) report(err error) int {
 	var ue *usageError
 	var wt *waitTimeout
@@ -138,20 +146,20 @@ func (a *app) report(err error) int {
 		fmt.Fprintln(a.io.Err, "Error:", ue.msg)
 		return ExitUsage
 	case errors.As(err, &wt):
-		fmt.Fprintln(a.io.Err, "Error:", wt.Error())
+		fmt.Fprintln(a.io.Err, "Error:", inContext(err, wt, wt.Error()))
 		return ExitWaitTimeout
 	case errors.As(err, &fe):
-		fmt.Fprintln(a.io.Err, "Error:", fe.Error())
+		fmt.Fprintln(a.io.Err, "Error:", inContext(err, fe, fe.Error()))
 		return ExitError
 	case errors.As(err, &ne):
-		fmt.Fprintf(a.io.Err, "Error: can't reach EnclaveStack at %s. Is `enclave server` running?\n", ne.URL)
+		fmt.Fprintln(a.io.Err, "Error:", inContext(err, ne, fmt.Sprintf("can't reach EnclaveStack at %s. Is `enclave server` running?", ne.URL)))
 		return ExitError
 	case errors.As(err, &ae):
 		msg := ae.Message
 		if ae.Code == api.CodeUnauthenticated {
 			msg += " Run enclave login."
 		}
-		fmt.Fprintln(a.io.Err, "Error:", msg)
+		fmt.Fprintln(a.io.Err, "Error:", inContext(err, ae, msg))
 		for _, d := range ae.Details {
 			fmt.Fprintf(a.io.Err, "  %s: %s\n", d.Field, d.Message)
 		}
@@ -185,6 +193,28 @@ type Config struct {
 	Server  string `json:"server"`
 	Token   string `json:"token"`
 	Project string `json:"project,omitempty"`
+	// Servers are the logins that have a name (enclave login --name), for the environments of an app file.
+	Servers map[string]ServerLogin `json:"servers,omitempty"`
+}
+
+// ServerLogin is one saved server.
+type ServerLogin struct {
+	Server string `json:"server"`
+	Token  string `json:"token"`
+}
+
+// saveLogin keeps a login under a name, or as the default one.
+func (a *app) saveLogin(name, server, token string) error {
+	c := a.loadConfig()
+	if name == "" {
+		c.Server, c.Token, c.Project = server, token, ""
+		return a.saveConfig(c)
+	}
+	if c.Servers == nil {
+		c.Servers = map[string]ServerLogin{}
+	}
+	c.Servers[name] = ServerLogin{Server: server, Token: token}
+	return a.saveConfig(c)
 }
 
 func (a *app) configPath() string {
@@ -237,11 +267,18 @@ func (a *app) resolved() (string, string) {
 	if server == "" {
 		server = DefaultServer
 	}
+	named, ok := cfg.Servers[server] // a name from login --name works where an address does
+	if ok {
+		server = named.Server
+	}
 	if token == "" {
 		token = a.io.Getenv("ENCLAVE_TOKEN")
 	}
 	if token == "" && (cfg.Server == "" || strings.TrimRight(cfg.Server, "/") == strings.TrimRight(server, "/")) {
 		token = cfg.Token
+	}
+	if token == "" {
+		token = named.Token
 	}
 	return server, token
 }
@@ -275,7 +312,7 @@ func (a *app) root() *cobra.Command {
 		SilenceUsage:  true,
 		SilenceErrors: true,
 	}
-	root.PersistentFlags().StringVar(&a.server, "server", "", "control-plane URL (env ENCLAVE_SERVER; default "+DefaultServer+")")
+	root.PersistentFlags().StringVar(&a.server, "server", "", "control-plane URL, or a name from login --name (env ENCLAVE_SERVER; default "+DefaultServer+")")
 	root.PersistentFlags().StringVar(&a.token, "token", "", "API token (env ENCLAVE_TOKEN)")
 	root.PersistentFlags().StringVarP(&a.output, "output", "o", "table", "output format: table or json")
 	root.PersistentFlags().DurationVar(&a.timeout, "timeout", 10*time.Minute, "how long --wait waits")
@@ -295,7 +332,8 @@ func (a *app) root() *cobra.Command {
 		a.queueCmd(), a.topicCmd(), a.searchCmd(), a.transcoderCmd(), a.cdnCmd(), a.emailCmd(),
 		a.projectCmd(), a.userCmd(), a.passwordCmd(), a.auditCmd(),
 		a.metricsCmd(), a.dashboardCmd(), a.alertCmd(), a.channelCmd(), a.logexportCmd(), a.secretstoreCmd(),
-		a.agentCmd(), a.standbyCmd(), a.moveCmd(), a.catalogueCmd(), a.stackCmd())
+		a.agentCmd(), a.standbyCmd(), a.moveCmd(), a.catalogueCmd(), a.stackCmd(), a.serversCmd())
+	root.AddCommand(a.environmentCmds()...)
 	return root
 }
 

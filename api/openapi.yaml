@@ -134,9 +134,9 @@ paths:
     patch:
       operationId: updateProject
       tags: [people]
-      summary: Change a project's description (its admins)
+      summary: Change a project's description, state or live mark (its admins; L3-002 §19.6)
       parameters: [{ $ref: '#/components/parameters/CSRF' }]
-      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [description], additionalProperties: false, properties: { description: { type: string, maxLength: 280 } } } } } }
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/UpdateProject' } } } }
       responses:
         '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/Project' } } } }
         '403': { $ref: '#/components/responses/Error' }
@@ -625,6 +625,49 @@ paths:
         '403': { $ref: '#/components/responses/Error' }
         '409': { $ref: '#/components/responses/Error' }
         '422': { $ref: '#/components/responses/Error' }
+  /api/v1/resources/{id}/export:
+    post:
+      operationId: exportData
+      tags: [data]
+      summary: Stream a copy of a database, cache or filesystem volume (L3-002 §19.7, ENV-05, ENV-08)
+      parameters: [{ $ref: '#/components/parameters/ResourceID' }, { $ref: '#/components/parameters/CSRF' }]
+      requestBody: { required: false, content: { application/json: { schema: { $ref: '#/components/schemas/CopyRules' } } } }
+      responses:
+        '200': { description: "The copy; without its last line it is incomplete", content: { application/vnd.enclave.copy: { schema: { type: string, format: binary } } } }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+  /api/v1/resources/{id}/import:
+    put:
+      operationId: importData
+      tags: [data]
+      summary: Replace its data with a copy, once the copy is complete; its project is paused and not live (ENV-05, ENV-07)
+      parameters:
+        - { $ref: '#/components/parameters/ResourceID' }
+        - { $ref: '#/components/parameters/CSRF' }
+        - { name: confirm, in: query, required: true, schema: { type: string }, description: "the resource's name" }
+        - { name: from, in: query, required: true, schema: { type: string, maxLength: 80 }, description: where the copy is from }
+      requestBody: { required: true, content: { application/vnd.enclave.copy: { schema: { type: string, format: binary } } } }
+      responses:
+        '202': { description: Accepted, content: { application/json: { schema: { $ref: '#/components/schemas/Resource' } } } }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '415': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /api/v1/resources/{id}/undo-copy:
+    post:
+      operationId: undoCopy
+      tags: [data]
+      summary: Bring back the data from before the last copy (ENV-05)
+      parameters: [{ $ref: '#/components/parameters/ResourceID' }, { $ref: '#/components/parameters/CSRF' }]
+      responses:
+        '202': { description: Accepted, content: { application/json: { schema: { $ref: '#/components/schemas/Resource' } } } }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
   /api/v1/resources/{id}/messages:
     post:
       operationId: sendMessage
@@ -873,7 +916,7 @@ components:
   schemas:
     Kind: { type: string, enum: [app, database, cache, bucket, secret, domain, job, function, backup, network, firewall, loadbalancer, zone, record, vm, volume, snapshot, queue, topic, search, transcoder, cdn, email, dashboard, alert, channel, logexport, secretstore, stack, tunnel] }
     Role: { type: string, enum: [viewer, editor, admin] }
-    Phase: { type: string, enum: [pending, provisioning, ready, updating, deleting, failed] }
+    Phase: { type: string, enum: [pending, provisioning, ready, updating, stopped, deleting, failed] }
     ErrorEnvelope:
       type: object
       required: [error]
@@ -885,7 +928,7 @@ components:
             code:
               type: string
               enum: [MALFORMED_REQUEST, UNAUTHENTICATED, INVALID_CREDENTIALS, FORBIDDEN, CSRF_REQUIRED, INVALID_SETUP_CODE, NOT_FOUND, METHOD_NOT_ALLOWED,
-                NAME_TAKEN, HOSTNAME_TAKEN, RUN_IN_PROGRESS, RUN_NOT_RESTORABLE, RESOURCE_IN_USE, VOLUME_ATTACHED, RESOURCE_BUSY, ACTION_NOT_SUPPORTED, SETUP_COMPLETE, SETUP_REQUIRED, PRECONDITION_FAILED, PAYLOAD_TOO_LARGE,
+                NAME_TAKEN, HOSTNAME_TAKEN, RUN_IN_PROGRESS, RUN_NOT_RESTORABLE, RESOURCE_IN_USE, VOLUME_ATTACHED, RESOURCE_BUSY, PROJECT_LIVE, ACTION_NOT_SUPPORTED, SETUP_COMPLETE, SETUP_REQUIRED, PRECONDITION_FAILED, PAYLOAD_TOO_LARGE,
                 UNSUPPORTED_MEDIA_TYPE, VALIDATION_FAILED, IMMUTABLE_FIELD, IDEMPOTENCY_KEY_REUSED, TOO_MANY_ATTEMPTS, RATE_LIMITED, INTERNAL, ENGINE_UNAVAILABLE,
                 PROJECT_NOT_EMPTY, LAST_ADMIN, EMAIL_TAKEN, INVITE_INVALID, MACHINE_NOT_EMPTY, MACHINE_ONLINE, MACHINE_OFFLINE, JOIN_CODE_INVALID, PART_OF_STACK,
                 FUNCTION_BUSY, PREVIEW_LIMIT, STANDBY_EXISTS, CONTROL_PLANE_REPLACED]
@@ -951,8 +994,34 @@ components:
     AcceptInvite: { type: object, required: [code, password], additionalProperties: false, properties: { code: { type: string }, password: { type: string, minLength: 12, maxLength: 256 } } }
     Project:
       type: object
-      required: [name, description, createdAt, resources]
-      properties: { name: { type: string }, description: { type: string }, createdAt: { type: string, format: date-time }, resources: { type: integer } }
+      required: [name, description, createdAt, resources, state, live, settled, waiting]
+      properties:
+        name: { type: string }
+        description: { type: string }
+        createdAt: { type: string, format: date-time }
+        resources: { type: integer }
+        state: { $ref: '#/components/schemas/ProjectState' }
+        live: { type: boolean, description: "It holds the real data: nothing is copied over it" }
+        settled: { type: boolean, description: "Everything in it has followed its state" }
+        waiting: { type: array, items: { type: string }, description: "What hasn't yet, as kind/name" }
+        copiedFrom: { type: string, description: "The environment its data was last copied from" }
+        copiedAt: { type: string, format: date-time }
+    ProjectState: { type: string, enum: [running, paused, stopped], description: "paused: programs are off, data services run; stopped: both are off" }
+    UpdateProject:
+      type: object
+      additionalProperties: false
+      properties:
+        description: { type: string, maxLength: 280 }
+        state: { $ref: '#/components/schemas/ProjectState' }
+        live: { type: boolean }
+        copiedFrom: { type: string, minLength: 1, maxLength: 80 }
+    CopyRules:
+      type: object
+      additionalProperties: false
+      description: What a copy of a PostgreSQL database leaves out or masks (ENV-08)
+      properties:
+        leaveOut: { type: array, maxItems: 500, items: { type: string }, description: "Tables whose rows aren't copied: TABLE or SCHEMA.TABLE" }
+        mask: { type: object, additionalProperties: { type: string }, description: "TABLE.COLUMN to null, hash, email or text:WORDS" }
     CreateProject: { type: object, required: [name], additionalProperties: false, properties: { name: { type: string, pattern: '^[a-z][a-z0-9-]{1,38}[a-z0-9]$' }, description: { type: string, maxLength: 280 } } }
     UserSummary:
       type: object
@@ -1177,6 +1246,16 @@ components:
         replicas: { type: integer, minimum: 1, maximum: 10, default: 1, description: "containers per revision; 1 when publish is true (ADR-022)" }
         volumes: { type: array, maxItems: 10, items: { $ref: '#/components/schemas/VolumeMount' }, description: "filesystem volumes mounted into every container (ADR-027); a change deploys a new revision" }
         bucketAccess: { type: array, maxItems: 10, items: { $ref: '#/components/schemas/BucketGrant' }, description: "buckets the app reaches with keys of its own, given as AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_REGION, AWS_ENDPOINT_URL_S3 and AWS_ENDPOINT_URL (L2-011); the list replaces the old one" }
+        imageCredentialsSecret: { type: string, description: 'secret the image is pulled with: {"username","password"}, or {"accessKey","secretKey"} for Amazon ECR (ADR-062)' }
+        beforeDeploy:
+          type: object
+          additionalProperties: false
+          required: [command]
+          description: "Runs once per new revision, before it starts; a failure stops the deploy and the old revision keeps serving. An interrupted deploy runs it again (ADR-063)"
+          properties:
+            command: { type: array, minItems: 1, maxItems: 32, items: { type: string, maxLength: 1024 } }
+            timeoutSeconds: { type: integer, minimum: 1, maximum: 1800, default: 600 }
+            image: { type: string, maxLength: 255, description: "default: the new revision's image" }
         previews:
           type: object
           additionalProperties: false
@@ -1225,7 +1304,7 @@ components:
       description: "engine and version are immutable (L2-008 DBE-*). Versions: postgres 16 (default) or 17; mysql 8.4; mongodb 7.0 (default) or 8.0; clickhouse 26.3 (default) or 25.8. Outputs add engine, and nativePort/internalNativePort for ClickHouse."
       properties:
         engine: { type: string, enum: [postgres, mysql, mongodb, clickhouse], default: postgres }
-        version: { type: string, enum: ['16', '17', '8.4', '8.0', '7.0', '26.3', '25.8'] }
+        version: { type: string, enum: ['15', '16', '17', '8.4', '8.0', '7.0', '26.3', '25.8'] }
         network: { type: string }
         subnet: { type: string }
         tls: { type: boolean, default: false, description: "postgres and mysql: encrypted connections only, with a certificate from EnclaveStack's database CA. Outputs add tls, caCertificate, certificateExpiresAt (ADR-058)" }
@@ -1234,8 +1313,23 @@ components:
     CacheSpec:
       type: object
       additionalProperties: false
-      properties: { engine: { type: string, const: redis }, version: { type: string, const: '7' }, maxMemoryMiB: { type: integer, minimum: 64, maximum: 4096, default: 256 }, network: { type: string }, subnet: { type: string } }
-    BucketSpec: { type: object, additionalProperties: false, properties: { versioning: { type: boolean, default: false } } }
+      properties: { engine: { type: string, const: redis }, version: { type: string, const: '7' }, maxMemoryMiB: { type: integer, minimum: 64, maximum: 4096, default: 256 }, mode: { type: string, enum: [cache, durable], default: cache, description: "cache evicts the least recently used keys at the limit; durable evicts nothing and refuses writes (ADR-061)" }, network: { type: string }, subnet: { type: string } }
+    BucketSpec:
+      type: object
+      additionalProperties: false
+      description: "Outputs: endpoint, internalEndpoint, credentialsSecret; externalBucket for one outside EnclaveStack"
+      properties:
+        versioning: { type: boolean, default: false, description: "Not with external" }
+        external:
+          type: object
+          required: [endpoint, bucket, credentialsSecret]
+          additionalProperties: false
+          description: "A bucket outside EnclaveStack, used but never created, configured or deleted (ADR-065). Only credentialsSecret can change"
+          properties:
+            endpoint: { type: string, description: "https:// (http only for localhost)" }
+            region: { type: string, description: "An Amazon endpoint already names it" }
+            bucket: { type: string, pattern: '^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$' }
+            credentialsSecret: { type: string, description: 'Secret holding {"accessKey","secretKey"}' }
     SecretSpec:
       type: object
       additionalProperties: false
@@ -1263,6 +1357,7 @@ components:
         subnet: { type: string }
         volumes: { type: array, maxItems: 10, items: { $ref: '#/components/schemas/VolumeMount' } }
         bucketAccess: { type: array, maxItems: 10, items: { $ref: '#/components/schemas/BucketGrant' }, description: "a job from an image only; a job with app uses the app's (L2-011)" }
+        imageCredentialsSecret: { type: string, description: "secret the image is pulled with; a job with app uses the app's (ADR-062)" }
     FunctionSpec:
       type: object
       required: [image]
@@ -1287,6 +1382,7 @@ components:
         network: { type: string }
         subnet: { type: string }
         bucketAccess: { type: array, maxItems: 10, items: { $ref: '#/components/schemas/BucketGrant' } }
+        imageCredentialsSecret: { type: string, description: "secret the image is pulled with (ADR-062)" }
     Preview:
       type: object
       required: [id, name, ref, phase, expiresAt, createdAt]
@@ -1313,8 +1409,8 @@ components:
         source:
           type: object
           additionalProperties: false
-          description: "Exactly one; immutable. A volume must be a filesystem volume; its files are a gzipped tar (L2-016 VBK-01)"
-          properties: { database: { type: string }, cache: { type: string }, volume: { type: string } }
+          description: "Exactly one; immutable. A volume must be a filesystem volume; its files are a gzipped tar (L2-016 VBK-01). controlPlane copies EnclaveStack's own database and master key and needs the machine's admin role (L2-017 CPB-01)"
+          properties: { database: { type: string }, cache: { type: string }, volume: { type: string }, controlPlane: { type: boolean } }
         destination:
           type: object
           additionalProperties: false
@@ -1336,6 +1432,7 @@ components:
         keep: { type: integer, minimum: 1, maximum: 365, default: 7 }
         keepDays: { type: integer, minimum: 1, maximum: 3650 }
         timeoutSeconds: { type: integer, minimum: 60, maximum: 86400, default: 7200 }
+        encryptionSecret: { type: string, description: "Secret holding a passphrase of 12 characters or more; backups become one age file each. Required with source.controlPlane" }
     RestoreRequest:
       type: object
       required: [runId, mode]
@@ -1644,6 +1741,7 @@ components:
         size: { type: integer, format: int64 }
         modified: { type: string, format: date-time }
         contentType: { type: string }
+        etag: { type: string, description: "The store's own mark of the contents, in listings" }
         tags: { type: object, additionalProperties: { type: string } }
     ObjectList:
       type: object

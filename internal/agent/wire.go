@@ -9,6 +9,7 @@ import (
 	"github.com/enclavestack/platform/internal/engine"
 	"github.com/enclavestack/platform/internal/firewall"
 	"github.com/enclavestack/platform/internal/lb"
+	"github.com/enclavestack/platform/internal/registry"
 	"github.com/enclavestack/platform/pkg/api"
 )
 
@@ -22,16 +23,18 @@ type wireInput struct {
 	Env          map[string]string `json:",omitempty"`
 	Password     string            `json:",omitempty"`
 	ObjectStore  engine.ObjectStore
-	Recreate     bool              `json:",omitempty"`
-	Revision     int64             `json:",omitempty"`
-	Placement    engine.Placement  `json:",omitempty"`
-	Firewall     *firewall.Policy  `json:",omitempty"`
-	LoadBalancer *lb.Config        `json:",omitempty"`
-	HasStarted   bool              `json:",omitempty"`
-	Mounts       []engine.Mount    `json:",omitempty"`
-	HostPorts    map[int]int       `json:",omitempty"`
-	CDN          *engine.CDNConfig `json:",omitempty"`
-	Relay        *engine.Relay     `json:",omitempty"`
+	Recreate     bool                  `json:",omitempty"`
+	Revision     int64                 `json:",omitempty"`
+	Placement    engine.Placement      `json:",omitempty"`
+	Firewall     *firewall.Policy      `json:",omitempty"`
+	LoadBalancer *lb.Config            `json:",omitempty"`
+	HasStarted   bool                  `json:",omitempty"`
+	Mounts       []engine.Mount        `json:",omitempty"`
+	HostPorts    map[int]int           `json:",omitempty"`
+	CDN          *engine.CDNConfig     `json:",omitempty"`
+	Relay        *engine.Relay         `json:",omitempty"`
+	TLS          *engine.TLSFiles      `json:",omitempty"`
+	Registry     *registry.Credentials `json:",omitempty"`
 }
 
 func toWireInput(in engine.EnsureInput) (wireInput, error) {
@@ -41,7 +44,8 @@ func toWireInput(in engine.EnsureInput) (wireInput, error) {
 	}
 	return wireInput{Resource: bare(in.Resource), Spec: spec, Env: in.Env, Password: in.Password, ObjectStore: in.ObjectStore,
 		Recreate: in.Recreate, Revision: in.Revision, Placement: in.Placement, Firewall: in.Firewall, LoadBalancer: in.LoadBalancer,
-		HasStarted: in.Started != nil, Mounts: in.Mounts, HostPorts: in.HostPorts, CDN: in.CDN, Relay: in.Relay}, nil
+		HasStarted: in.Started != nil, Mounts: in.Mounts, HostPorts: in.HostPorts, CDN: in.CDN, Relay: in.Relay,
+		TLS: in.TLS, Registry: in.Registry}, nil
 }
 
 func (w wireInput) input() (engine.EnsureInput, error) {
@@ -54,7 +58,7 @@ func (w wireInput) input() (engine.EnsureInput, error) {
 	}
 	return engine.EnsureInput{Resource: w.Resource, Spec: spec, Env: w.Env, Password: w.Password, ObjectStore: w.ObjectStore,
 		Recreate: w.Recreate, Revision: w.Revision, Placement: w.Placement, Firewall: w.Firewall, LoadBalancer: w.LoadBalancer,
-		Mounts: w.Mounts, HostPorts: w.HostPorts, CDN: w.CDN, Relay: w.Relay}, nil
+		Mounts: w.Mounts, HostPorts: w.HostPorts, CDN: w.CDN, Relay: w.Relay, TLS: w.TLS, Registry: w.Registry}, nil
 }
 
 // bare is a resource without its secret ciphertext: the agent never needs it.
@@ -96,6 +100,11 @@ func decodeAs[T any](raw json.RawMessage) (any, error) {
 }
 
 type resourceArgs struct{ R *domain.Resource }
+
+type maskedArgs struct {
+	In    wireInput
+	Rules api.CopyRules
+}
 
 type resourceStoreArgs struct {
 	R     *domain.Resource

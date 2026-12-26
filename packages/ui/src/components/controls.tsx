@@ -111,7 +111,7 @@ export function Avatar({ name, size = 'md', children, ...rest }: AvatarProps) {
   );
 }
 
-export type StatusTone = 'ok' | 'busy' | 'bad';
+export type StatusTone = 'ok' | 'busy' | 'bad' | 'idle';
 
 /** Status is always a word beside the dot, never colour alone (L2.5-001 §3). */
 export function Status({ tone, children }: { tone: StatusTone; children: ReactNode }) {

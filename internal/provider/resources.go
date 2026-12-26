@@ -14,11 +14,13 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/booldefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/int64default"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/int64planmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/objectplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringdefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
+	"github.com/hashicorp/terraform-plugin-framework/types/basetypes"
 
 	"github.com/enclavestack/platform/pkg/api"
 )
@@ -233,6 +235,7 @@ type cacheModel struct {
 	Project types.String `tfsdk:"project"`
 	placementModel
 	MaxMemoryMiB types.Int64    `tfsdk:"max_memory_mib"`
+	Mode         types.String   `tfsdk:"mode"`
 	Host         types.String   `tfsdk:"host"`
 	Port         types.Int64    `tfsdk:"port"`
 	InternalHost types.String   `tfsdk:"internal_host"`
@@ -268,6 +271,9 @@ func (r *cacheResource) Schema(ctx context.Context, _ resource.SchemaRequest, re
 			"max_memory_mib": schema.Int64Attribute{Optional: true, Computed: true, Default: int64default.StaticInt64(api.CacheMemoryDefault),
 				Description: "Maximum memory in MiB (64–4096). Changes in place.",
 				Validators:  []validator.Int64{int64validator.Between(api.CacheMemoryMinMiB, api.CacheMemoryMaxMiB)}},
+			"mode": schema.StringAttribute{Optional: true, Computed: true, Default: stringdefault.StaticString(api.CacheModeCache),
+				Description: "cache: evict the least recently used keys when full. durable: evict nothing and refuse writes when full, for queues, sessions and locks. Changes in place; the data is kept.",
+				Validators:  []validator.String{stringvalidator.OneOf(api.CacheModes...)}},
 			"host":          placedString("Host to connect to from this machine (none in a network without internet)."),
 			"port":          placedInt("Port to connect to from this machine (none in a network without internet)."),
 			"internal_host": stableString("Host apps use on the EnclaveStack network."),
@@ -287,6 +293,9 @@ func (m *cacheModel) fill(r api.Resource) {
 	_ = json.Unmarshal(r.Spec, &spec)
 	m.fillMachine(r, spec.Placed)
 	m.ID, m.Name, m.MaxMemoryMiB = types.StringValue(r.ID), types.StringValue(r.Name), types.Int64Value(int64(spec.MaxMemoryMiB))
+	if m.Mode = types.StringValue(spec.Mode); spec.Mode == "" { // made before modes (ADR-061)
+		m.Mode = types.StringValue(api.CacheModeCache)
+	}
 	m.Host, m.Port = outString(r, "host"), outInt(r, "port")
 	m.InternalHost, m.InternalPort = outString(r, "internalHost"), outInt(r, "internalPort")
 	m.Network, m.Subnet = strOrNull(spec.Network), strOrNull(spec.Subnet)
@@ -301,7 +310,7 @@ func (r *cacheResource) Create(ctx context.Context, req resource.CreateRequest, 
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	res, err := r.createAndWait(ctx, plan.Project, plan.Name.ValueString(), api.CacheSpec{Engine: api.CacheEngine, Version: api.CacheVersion, MaxMemoryMiB: int(plan.MaxMemoryMiB.ValueInt64()),
+	res, err := r.createAndWait(ctx, plan.Project, plan.Name.ValueString(), api.CacheSpec{Engine: api.CacheEngine, Version: api.CacheVersion, MaxMemoryMiB: int(plan.MaxMemoryMiB.ValueInt64()), Mode: plan.Mode.ValueString(),
 		Network: plan.Network.ValueString(), Subnet: plan.Subnet.ValueString(), Placed: plan.placed()}, timeout)
 	if res.ID != "" {
 		plan.fill(res)
@@ -345,6 +354,9 @@ func (r *cacheResource) Update(ctx context.Context, req resource.UpdateRequest, 
 	if !plan.MaxMemoryMiB.Equal(state.MaxMemoryMiB) {
 		patch["maxMemoryMiB"] = plan.MaxMemoryMiB.ValueInt64()
 	}
+	if !plan.Mode.Equal(state.Mode) {
+		patch["mode"] = plan.Mode.ValueString()
+	}
 	res, err := r.updateAndWait(ctx, state.ID.ValueString(), patch, timeout)
 	if err != nil {
 		resp.Diagnostics.Append(apiDiag("Update cache", err))
@@ -378,6 +390,7 @@ type bucketModel struct {
 	Name              types.String   `tfsdk:"name"`
 	Project           types.String   `tfsdk:"project"`
 	Versioning        types.Bool     `tfsdk:"versioning"`
+	External          *s3Model       `tfsdk:"external"`
 	Endpoint          types.String   `tfsdk:"endpoint"`
 	InternalEndpoint  types.String   `tfsdk:"internal_endpoint"`
 	CredentialsSecret types.String   `tfsdk:"credentials_secret"`
@@ -398,19 +411,48 @@ func (r *bucketResource) Configure(_ context.Context, req resource.ConfigureRequ
 
 func (r *bucketResource) Schema(ctx context.Context, _ resource.SchemaRequest, resp *resource.SchemaResponse) {
 	resp.Schema = schema.Schema{
-		Description: "A bucket on the machine's S3-compatible object store.",
+		Description: "A bucket on the machine's S3-compatible object store, or one outside EnclaveStack that it uses without owning.",
 		Attributes: map[string]schema.Attribute{
 			"id":      idAttr(),
 			"name":    nameAttr("bucket"),
 			"project": projectAttr(),
 			"versioning": schema.BoolAttribute{Optional: true, Computed: true, Default: booldefault.StaticBool(false),
-				Description: "Keep previous versions of objects. Changes in place."},
+				Description: "Keep previous versions of objects. Changes in place. Not with external."},
+			"external": schema.SingleNestedAttribute{Optional: true, PlanModifiers: []planmodifier.Object{objectplanmodifier.RequiresReplaceIf(outsideMoved,
+				"Replaces the bucket when it moves.", "Replaces the bucket when it moves.")},
+				Description: "Use a bucket outside EnclaveStack. It is never created, configured or deleted: destroying this resource only forgets it. Changing anything but credentials_secret replaces the resource.",
+				Attributes: map[string]schema.Attribute{
+					"endpoint":           schema.StringAttribute{Required: true, Description: "https endpoint, e.g. https://s3.eu-central-1.amazonaws.com."},
+					"region":             schema.StringAttribute{Optional: true, Description: "Region; an Amazon endpoint already names it."},
+					"bucket":             schema.StringAttribute{Required: true, Description: "The bucket's name there."},
+					"credentials_secret": schema.StringAttribute{Required: true, Description: `Secret holding {"accessKey","secretKey"}.`},
+				}},
 			"endpoint":           stableString("S3 endpoint reachable from this machine."),
 			"internal_endpoint":  stableString("S3 endpoint apps use on the EnclaveStack network."),
-			"credentials_secret": stableString("Name of the secret holding the object store's access and secret keys (JSON)."),
+			"credentials_secret": schema.StringAttribute{Computed: true, Description: "Name of the secret holding the bucket's access and secret keys (JSON)."},
 			"timeouts":           timeoutsAttr(ctx),
 		},
 	}
+}
+
+// outsideMoved replaces the resource when it starts or stops being outside, or its place changes.
+func outsideMoved(ctx context.Context, req planmodifier.ObjectRequest, resp *objectplanmodifier.RequiresReplaceIfFuncResponse) {
+	var before, after *s3Model
+	resp.Diagnostics.Append(req.StateValue.As(ctx, &before, basetypes.ObjectAsOptions{UnhandledNullAsEmpty: true})...)
+	resp.Diagnostics.Append(req.PlanValue.As(ctx, &after, basetypes.ObjectAsOptions{UnhandledNullAsEmpty: true})...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	resp.RequiresReplace = (before == nil) != (after == nil) ||
+		(before != nil && (!before.Endpoint.Equal(after.Endpoint) || !before.Region.Equal(after.Region) || !before.Bucket.Equal(after.Bucket)))
+}
+
+func (m *bucketModel) external() *api.S3Destination {
+	if m.External == nil {
+		return nil
+	}
+	return &api.S3Destination{Endpoint: m.External.Endpoint.ValueString(), Region: m.External.Region.ValueString(),
+		Bucket: m.External.Bucket.ValueString(), CredentialsSecret: m.External.CredentialsSecret.ValueString()}
 }
 
 func (m *bucketModel) fill(r api.Resource) {
@@ -418,6 +460,10 @@ func (m *bucketModel) fill(r api.Resource) {
 	var spec api.BucketSpec
 	_ = json.Unmarshal(r.Spec, &spec)
 	m.ID, m.Name, m.Versioning = types.StringValue(r.ID), types.StringValue(r.Name), types.BoolValue(spec.Versioning)
+	m.External = nil
+	if d := spec.External; d != nil {
+		m.External = &s3Model{Endpoint: types.StringValue(d.Endpoint), Region: strOrNull(d.Region), Bucket: types.StringValue(d.Bucket), CredentialsSecret: types.StringValue(d.CredentialsSecret)}
+	}
 	m.Endpoint, m.InternalEndpoint, m.CredentialsSecret = outString(r, "endpoint"), outString(r, "internalEndpoint"), outString(r, "credentialsSecret")
 }
 
@@ -429,7 +475,7 @@ func (r *bucketResource) Create(ctx context.Context, req resource.CreateRequest,
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	res, err := r.createAndWait(ctx, plan.Project, plan.Name.ValueString(), api.BucketSpec{Versioning: plan.Versioning.ValueBool()}, timeout)
+	res, err := r.createAndWait(ctx, plan.Project, plan.Name.ValueString(), api.BucketSpec{Versioning: plan.Versioning.ValueBool(), External: plan.external()}, timeout)
 	if res.ID != "" {
 		plan.fill(res)
 		resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
@@ -470,6 +516,9 @@ func (r *bucketResource) Update(ctx context.Context, req resource.UpdateRequest,
 	patch := map[string]any{}
 	if !plan.Versioning.Equal(state.Versioning) {
 		patch["versioning"] = plan.Versioning.ValueBool()
+	}
+	if d := plan.external(); d != nil {
+		patch["external"] = d
 	}
 	res, err := r.updateAndWait(ctx, state.ID.ValueString(), patch, timeout)
 	if err != nil {

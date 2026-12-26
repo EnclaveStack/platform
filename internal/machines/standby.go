@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sync"
@@ -164,32 +165,96 @@ func (m *Manager) copyToStandby(ctx context.Context, cfg StandbyConfig, before f
 	return true, changed, err
 }
 
-// sendCopy sends one copy and returns its size and when the database was copied.
-func (m *Manager) sendCopy(ctx context.Context, sb store.Machine, cfg StandbyConfig) (int64, time.Time, error) {
+// packCopy writes a consistent copy of the database and the master key into a new directory, which the
+// caller removes, and returns the archive and when the database was copied.
+func (m *Manager) packCopy(ctx context.Context, cfg StandbyConfig) (dir, archive string, now time.Time, err error) {
 	if err := os.MkdirAll(cfg.TempDir, 0o700); err != nil {
-		return 0, time.Time{}, err
+		return "", "", now, err
 	}
-	dir, err := os.MkdirTemp(cfg.TempDir, "standby-*")
-	if err != nil {
-		return 0, time.Time{}, err
+	if dir, err = os.MkdirTemp(cfg.TempDir, "copy-*"); err != nil {
+		return "", "", now, err
 	}
-	defer os.RemoveAll(dir)
 	db := filepath.Join(dir, agent.CopyDatabase)
-	now := m.Now() // before the copy: every change committed by now is in it
+	now = m.Now() // before the copy: every change committed by now is in it
 	if err := m.Store.VacuumInto(ctx, db); err != nil {
-		return 0, now, fmt.Errorf("copy the database: %w", err)
+		return dir, "", now, fmt.Errorf("copy the database: %w", err)
 	}
-	archive := filepath.Join(dir, "copy.tar.gz")
+	archive = filepath.Join(dir, "copy.tar.gz")
 	f, err := os.OpenFile(archive, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
 	if err != nil {
-		return 0, now, err
+		return dir, "", now, err
 	}
 	_, err = agent.WriteCopy(f, db, cfg.KeyPath, version.Version, m.Store.MainID(), m.currentEpoch(), now)
 	if cerr := f.Close(); err == nil {
 		err = cerr
 	}
 	if err != nil {
-		return 0, now, fmt.Errorf("pack the copy: %w", err)
+		return dir, "", now, fmt.Errorf("pack the copy: %w", err)
+	}
+	return dir, archive, now, nil
+}
+
+// WriteControlPlane writes one copy of the control plane into w: what a backup of it holds (ADR-064).
+func (m *Manager) WriteControlPlane(ctx context.Context, cfg StandbyConfig, w io.Writer) error {
+	dir, archive, _, err := m.packCopy(ctx, cfg)
+	if dir != "" {
+		defer os.RemoveAll(dir)
+	}
+	if err != nil {
+		return err
+	}
+	f, err := os.Open(archive)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	_, err = io.Copy(w, f)
+	return err
+}
+
+// EmptyDataDir refuses a data directory that holds a control plane.
+func EmptyDataDir(dataDir string) error { return agent.EmptyDataDir(dataDir) }
+
+// Restored is what restoring a control plane from a backup did.
+type Restored struct {
+	TakenAt     time.Time
+	Version     string
+	Epoch       int64
+	Interrupted int64 // runs that were going when the backup was made
+}
+
+// RestoreControlPlane puts a control plane's backup, already decrypted, into an empty data directory
+// (CPB-04). It raises the epoch, so the lost control plane is refused if it comes back.
+func RestoreControlPlane(ctx context.Context, archive io.Reader, dataDir string, now time.Time) (Restored, error) {
+	man, err := agent.UnpackCopy(archive, dataDir)
+	if err != nil {
+		return Restored{}, err
+	}
+	st, err := store.Open(ctx, filepath.Join(dataDir, agent.CopyDatabase))
+	if err != nil {
+		return Restored{}, err
+	}
+	defer st.Close()
+	out := Restored{TakenAt: man.TakenAt, Version: man.Version}
+	err = st.WithTx(ctx, func(q *store.Queries) error {
+		var err error
+		if out.Epoch, err = q.RaiseEpoch(ctx); err != nil {
+			return err
+		}
+		out.Interrupted, err = q.InterruptRuns(ctx, "Interrupted: the control plane was restored from a backup made during this run.", now)
+		return err
+	})
+	return out, err
+}
+
+// sendCopy sends one copy and returns its size and when the database was copied.
+func (m *Manager) sendCopy(ctx context.Context, sb store.Machine, cfg StandbyConfig) (int64, time.Time, error) {
+	dir, archive, now, err := m.packCopy(ctx, cfg)
+	if dir != "" {
+		defer os.RemoveAll(dir)
+	}
+	if err != nil {
+		return 0, now, err
 	}
 	r, err := m.client(ctx, sb)
 	if err != nil {

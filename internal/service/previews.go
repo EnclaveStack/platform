@@ -66,13 +66,15 @@ func appSpec(r *domain.Resource) (api.AppSpec, error) {
 }
 
 // previewSpec is the parent's spec at ref, as one replica, unpublished, without previews, webhooks or
-// volumes, with ENCLAVE_PREVIEW and ENCLAVE_PREVIEW_REF set (ADR-056).
+// volumes, and without the before-deploy command, which would run on the parent's database (L2-017 BFD-06),
+// with ENCLAVE_PREVIEW and ENCLAVE_PREVIEW_REF set (ADR-056).
 func previewSpec(parent api.AppSpec, name, ref string) api.AppSpec {
 	s := parent
 	src := *parent.Source
 	src.Ref, src.WebhookSecret, src.DeployOnPush = ref, "", false
 	s.Source, s.Previews, s.Volumes, s.Publish = &src, nil, nil, false
 	s.Replicas = 1
+	s.BeforeDeploy, s.ImageCredentialsSecret = nil, ""
 	s.Env = maps.Clone(parent.Env)
 	if s.Env == nil {
 		s.Env = map[string]string{}

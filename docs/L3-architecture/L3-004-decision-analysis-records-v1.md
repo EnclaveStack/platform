@@ -6,9 +6,9 @@
 | Document ID | L3-004-decision-analysis-records-v1 |
 | Layer | L3 — Architecture |
 | Status | Draft |
-| Version | v10 |
+| Version | v11 |
 | Created | 2026-10-20 |
-| Last Updated | 2026-10-26 |
+| Last Updated | 2026-12-25 |
 | Owner | Soupler |
 | Reviewers | Soupler |
 | Copyright | © 2026 Soupler |
@@ -636,6 +636,31 @@ Resolution: **webhooks plus the CLI**, chosen with the owner. Webhooks arrive at
 
 Resolution: **a standby with fencing**, chosen with the owner. A cluster would replace the store and the reconciler's single-writer design.
 
+## DAR-047 — How two environments hold the same data (→ ADR-066)
+
+| Criterion | Weight | One live, the others verified copies | Streaming replication, one live | Both live, writes merged |
+|---|---|---|---|---|
+| Never loses or corrupts data | 30 | 5 | 5 | 1 (conflicts need product knowledge) |
+| Works for any product without changing it | 25 | 5 | 3 (per engine, same major version) | 1 |
+| Works between EnclaveStack and an outside cloud | 20 | 4 | 2 (needs a lasting private link and rights a managed database may refuse) | 1 |
+| Freshness of the copy | 15 | 2 (as of the last copy) | 5 (seconds) | 5 |
+| Effort | 10 | 4 | 2 | 1 |
+| **Weighted total** | 100 | **4.25** | 3.60 | 1.60 |
+
+Resolution: **one live environment and verified copies**. Streaming replication for Postgres can be added later under the same commands, to shorten the pause of a switch.
+
+## DAR-048 — How a control-plane backup is encrypted (→ ADR-064)
+
+| Criterion | Weight | `age` with a passphrase | OpenPGP | Own format on Go's AES-GCM |
+|---|---|---|---|---|
+| Reviewed design, streamed and authenticated | 40 | 5 | 3 | 2 |
+| Readable without EnclaveStack | 25 | 5 (the `age` program) | 5 | 1 |
+| Small dependency | 20 | 4 | 2 | 5 |
+| Hard to use wrongly | 15 | 5 | 2 | 3 |
+| **Weighted total** | 100 | **4.80** | 3.15 | 2.50 |
+
+Resolution: **`age`**. The passphrase is kept in a secret for the scheduled runs, and the owner must also keep it somewhere else: without it the backup can't be opened.
+
 ## Version history
 
 | Version | Date | Author | Summary of changes |
@@ -650,3 +675,4 @@ Resolution: **a standby with fencing**, chosen with the owner. A cluster would r
 | v8 | 2026-10-22 | Soupler | DAR-034 – DAR-039 for v0.8: agent transport, networks across machines (spike recorded), unique addresses, moving data, template language, choosing a machine |
 | v9 | 2026-10-24 | Soupler | DAR-040 – DAR-042 for public access: the way in (provider tunnel and own relay), where a relay's TLS ends, how the gate checks a visitor (L2-014) |
 | v10 | 2026-10-26 | Soupler | DAR-044 – DAR-046 for v0.10: what a function is, what starts a preview, how the control plane survives its machine (`L2-016`) |
+| v11 | 2026-12-25 | Soupler | DAR-047, DAR-048: how environments hold the same data, how a control-plane backup is encrypted (`L2-017`) |

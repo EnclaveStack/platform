@@ -6,9 +6,9 @@
 | Document ID | L3-007-reliability-observability-v1 |
 | Layer | L3 — Architecture |
 | Status | Draft |
-| Version | v14 |
+| Version | v15 |
 | Created | 2026-10-20 |
-| Last Updated | 2026-10-24 |
+| Last Updated | 2026-12-26 |
 | Owner | Soupler |
 | Reviewers | Soupler |
 | Copyright | © 2026 Soupler |
@@ -166,7 +166,7 @@ slog JSON (text on a TTY). Every HTTP request logs once on completion: `request_
 | Provider calls | Cloudflare API calls take 15 s each. Rate limits (`429`) and `5xx` are transient with backoff; `401`/`403` are permanent, naming the permission (TUN-09). Creation is idempotent: a tunnel with the expected name is adopted |
 | Drift (TUN-10) | Every 10 minutes per Cloudflare tunnel: routing rules, public domains' DNS records and Access applications compared and put back; a tunnel missing at Cloudflare → `failed` until **Retry** |
 | Moving a domain between tunnels (PUB-06) | New route and DNS record first, old ones removed after the new route answers; at most the DNS TTL of mixed answers |
-| Relay health (ADR-052) | HAProxy checks the edge proxy's relay listeners every 2 s (`rise 1 fall 3`), so a relay that started before its listener serves within seconds; the relay's state is read through the agent; an offline edge machine (`L3-007` §13) makes its relay tunnels `reconnecting` at once; one still waiting to join says to run its join command |
+| Relay health (ADR-052) | HAProxy checks the edge proxy's relay listeners every 2 s, and every 500 ms while they are down (`rise 1 fall 3`, 1 s per check). While down it closes visitors' connections, so this is how long public domains stay away after the home connection is back: measured at about 0.5 s, and up to 1.9 s before. Ports 80 and 443 are checked separately and can come back a moment apart; the relay's state is read through the agent; an offline edge machine (`L3-007` §13) makes its relay tunnels `reconnecting` at once; one still waiting to join says to run its join command |
 | Mesh behind NAT | Keepalive every 25 s from machines without an address; a peer whose last handshake is older than 3 minutes shows as not connected (XNET-06) |
 | The edge join | The control plane tries a waiting edge machine every 5 s, 10 s timeout per try, until its code expires; each failure is a debug log, the expiry an event |
 | The gate | `/check` answers from the store with one indexed read; roles re-checked at most every 30 s per session; the edge proxy waits 2 s to connect to the gate and 2 s for its answer, then answers `502` or `504`; a gate that can't check answers `503`. Nothing reaches the app either way (fail closed). Expired sessions are deleted hourly |
@@ -174,6 +174,22 @@ slog JSON (text on a TTY). Every HTTP request logs once on completion: `request_
 | Timeouts | Provider call 15 s; `/ready` 5 s; `/check` 2 s; join try 10 s |
 | Metrics | `enclave_tunnels{provider,state}`, `enclave_tunnel_connections{tunnel}`, `enclave_tunnel_provider_calls_total{provider,result}`, `enclave_gate_checks_total{result}` (`allowed`, `signin`, `denied`, `error`), `enclave_gate_signins_total{result}`, `enclave_relay_up{tunnel}` |
 | Logs | Tunnel and relay state changes at info; provider calls at debug with method, path (never the token) and status; gate sign-ins at info with the hostname and user ID, failures at warn, never a password or cookie |
+
+## 15 · Portable environments behaviour (`L2-017`, v0.11)
+
+| Topic | Rule |
+|---|---|
+| A project that is off (ADR-066) | Its resources are `stopped`: no drift repair, schedule, function start or DNS repair, and alerts are quiet. A run that is going is allowed to end; the project answers `settled: false` until then |
+| Turning on | Through `updating` to `ready`, without pulling, building or running a before-deploy command |
+| Before deploy (ADR-063) | At least once per new revision: an interrupted deploy runs it again. A failure leaves the old revision serving. 10 minutes by default, at most 30 |
+| An image pull with credentials (ADR-062) | One sign-in for each real pull. An image already on the machine starts without AWS or the internet |
+| A copy cut short | Nothing changes: the stream is checked whole before the data is touched. An import that has started goes on after a restart of the server |
+| A copy that doesn't match its source | The safety copy is restored, and the resource is `ready` with the event `copy_failed` |
+| A switch that fails | Before the old environment is stopped, it becomes live again and starts. An app that keeps crashing gets four tries instead of eight. A switch cut off by hand finishes when it is run again |
+| Crash loops | Between two restarts Docker lists the container as running, so an app is `ready` only after its health check, on every attempt |
+| Outside buckets (ADR-065) | Checked once, when made or changed. If the provider is down, apps that use it fail their own calls; EnclaveStack doesn't restart them |
+| The server as a service (HOM-01, HOM-02) | launchd or a systemd user service restarts it when it exits. `--keep-awake` holds the computer awake for as long as the server runs; it can't prevent sleep when a laptop's lid closes. On a Mac it starts at login, so a restart needs one |
+| Operation timeout | 60 minutes: pull 10, before deploy up to 30, health up to 15, then the switch |
 
 ## Version history
 
@@ -193,3 +209,4 @@ slog JSON (text on a TTY). Every HTTP request logs once on completion: `request_
 | v12 | 2026-10-22 | Soupler | §12 v0.7 behaviour (planned): sampler, metric storage, alert evaluation, notification retries, log export, secret sync, timeouts, metrics |
 | v13 | 2026-10-22 | Soupler | §13 v0.8 behaviour (planned): machine health, offline calls, restarting elsewhere, mesh sync, address pools, agent calls and restarts, moves, join expiry, timeouts, metrics, logs |
 | v14 | 2026-10-24 | Soupler | §14 public access behaviour: connector and relay health, quick links, provider calls, drift, moving domains, mesh behind NAT, the edge join, the gate, restarts, timeouts, metrics, logs (L2-014) |
+| v15 | 2026-12-26 | Soupler | §14: a relay checks every 500 ms while the home side is down; new §15: portable environments (`L2-017`) |

@@ -69,7 +69,7 @@ func (r *Reconciler) stackOutputs(ctx context.Context, res *domain.Resource) (en
 		total++
 		list = append(list, api.StackMember{Kind: m.Kind, Name: m.Name, ID: m.ID, Phase: m.Phase})
 		switch m.Phase {
-		case api.PhaseReady:
+		case api.PhaseReady, api.PhaseStopped: // off with its project: as ready as it is meant to be
 			ready++
 		case api.PhaseFailed:
 			if failed == nil {

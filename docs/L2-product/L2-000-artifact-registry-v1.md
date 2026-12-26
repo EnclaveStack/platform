@@ -32,7 +32,7 @@ Registry of every artifact in layer **L2 — Product Requirements** (personas, P
 | L2-005-v0-3-run-a-real-product-prd-v1 | v0.3 "Run a Real Product" PRD | Draft | v2 | Soupler | 2026-10-21 |
 | L2-006-v0-4-networking-prd-v1 | v0.4 "Networking" PRD | Draft | v2 | Soupler | 2026-10-21 |
 | L2-007-v0-5-vms-and-volumes-prd-v1 | v0.5 "VMs and Volumes" PRD | Draft | v2 | Soupler | 2026-10-21 |
-| L2-008-v0-6-data-and-messaging-prd-v1 | v0.6 "Data and Messaging" PRD | Draft | v3 | Soupler | 2026-10-24 |
+| L2-008-v0-6-data-and-messaging-prd-v1 | v0.6 "Data and Messaging" PRD | Draft | v4 | Soupler | 2026-12-25 |
 | L2-009-v0-7-operate-prd-v1 | v0.7 "Operate" PRD | Draft | v5 | Soupler | 2026-10-22 |
 | L2-010-v0-8-many-machines-prd-v1 | v0.8 "Many Machines" PRD | Draft | v4 | Soupler | 2026-10-23 |
 | L2-011-per-app-bucket-access-prd-v1 | Per-app Bucket Access PRD | Draft | v1 | Soupler | 2026-10-24 |
@@ -41,6 +41,7 @@ Registry of every artifact in layer **L2 — Product Requirements** (personas, P
 | L2-014-public-access-prd-v1 | Public Access PRD | Draft | v1 | Soupler | 2026-10-24 |
 | L2-015-connections-prd-v1 | Connections PRD | Draft | v1 | Soupler | 2026-10-25 |
 | L2-016-v0-10-close-the-roadmap-prd-v1 | v0.10 "Close the Roadmap" PRD | Draft | v1 | Soupler | 2026-10-26 |
+| L2-017-portable-environments-prd-v1 | Portable Environments PRD | Draft | v2 | Soupler | 2026-12-26 |
 
 ## Version history
 

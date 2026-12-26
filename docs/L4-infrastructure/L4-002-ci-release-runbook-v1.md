@@ -6,9 +6,9 @@
 | Document ID | L4-002-ci-release-runbook-v1 |
 | Layer | L4 — Infrastructure |
 | Status | Draft |
-| Version | v11 |
+| Version | v12 |
 | Created | 2026-10-20 |
-| Last Updated | 2026-10-27 |
+| Last Updated | 2026-12-26 |
 | Owner | Soupler |
 | Reviewers | Soupler |
 | Copyright | © 2026 Soupler |
@@ -38,6 +38,7 @@ make lint                                              # vet (incl. tagged suite
 make provider-acceptance                               # needs `tofu`; sets TF_ACC, TF_ACC_TERRAFORM_PATH, TF_ACC_PROVIDER_NAMESPACE=hashicorp, TF_ACC_PROVIDER_HOST=registry.opentofu.org
 make console-e2e                                       # needs Chrome (Playwright uses channel "chrome")
 make engine-docker && make e2e                         # needs Docker running and `tofu`
+make e2e-machines && make e2e-machines EDGE=1          # two machines, then an edge machine with a relay; needs Docker and nothing else managed by EnclaveStack on it
 make engine-qemu                                       # needs QEMU 8+ with HVF (macOS) or KVM (Linux); skips with the reason otherwise
 make load                                              # needs k6; DURATION=30s to shorten
 ```
@@ -99,6 +100,8 @@ The Engine E2E job opens `/dev/kvm` to the runner's user with a udev rule, insta
 
 `make engine-docker` runs with `-timeout 30m` (`go test` stops a package after 10 minutes by default, and this package takes about that long; a run on 2026-10-23 was killed at 10 m while every test was passing, and left `es-system-probe` behind). The rolling-deploy test's failure message lists what Docker reports for each container, so a CI failure says why the driver and the daemon disagree.
 
+The same job then runs `make e2e-machines EDGE=1`: an edge machine with a relay (`L5-002` §11). It wasn't in CI until 2026-12-26, and a slow relay and a flaky check went unnoticed.
+
 ## 6 · Dependency updates (Dependabot)
 
 - **Security updates** are on in the repository's settings (Settings › Code security). When a library in use has a published vulnerability, Dependabot raises an alert and opens a PR for the fixed version as soon as one exists. GitHub opens security PRs against the repository's **default branch** and ignores `target-branch` for them, so the default branch must be `develop` (Settings › General › Default branch). While it was `main`, three security PRs (#10 – #12) opened into `main`, which the branch policy refuses; they were closed and their upgrades made in a PR into `develop`.
@@ -121,3 +124,4 @@ The Engine E2E job opens `/dev/kvm` to the runner's user with a udev rule, insta
 | v9 | 2026-10-25 | Soupler | §3 rewritten as built (ADR-054): `release.yml` on a `v*` tag, `make release`, keyless signing, GHCR image, Homebrew tap; one-time set-up, checking a download, a bad release (issue #3) |
 | v10 | 2026-10-27 | Soupler | §6 dependency updates: security updates on, monthly grouped version updates into `develop` (`.github/dependabot.yml`) |
 | v11 | 2026-10-27 | Soupler | §6: security PRs follow the default branch, which must be `develop`; #10 – #12 closed and made into `develop` |
+| v12 | 2026-12-26 | Soupler | §2, §5: the edge machine e2e runs in CI |

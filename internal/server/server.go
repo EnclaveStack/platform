@@ -300,9 +300,20 @@ func Start(ctx context.Context, cfg Config, logOut io.Writer) (*Running, error) 
 		rec.SchedulerTick = cfg.SchedulerTick
 	}
 	rec.Opener, rec.TempDir = opener, filepath.Join(cfg.DataDir, "tmp")
+	copies := machines.StandbyConfig{DBPath: filepath.Join(cfg.DataDir, "enclave.db"), KeyPath: filepath.Join(cfg.DataDir, "master.key"), TempDir: rec.TempDir, Every: cfg.StandbyEvery}
+	rec.CopyControlPlane = func(ctx context.Context, w io.Writer) error { return mgr.WriteControlPlane(ctx, copies, w) }
 	rec.Git = build.Git{TempDir: rec.TempDir}
 	rec.DNS, rec.ACME = dnsOpener, issuer
 	rec.Hypervisor, rec.SnapshotDir = router, filepath.Join(cfg.DataDir, "snapshots")
+	rec.CopiesDir = filepath.Join(cfg.DataDir, "copies")
+	if err := os.MkdirAll(rec.CopiesDir, 0o700); err != nil {
+		st.Close()
+		return nil, fmt.Errorf("create %s: %w", rec.CopiesDir, err)
+	}
+	if err := rec.SweepCopies(context.Background()); err != nil {
+		st.Close()
+		return nil, fmt.Errorf("tidy %s: %w", rec.CopiesDir, err)
+	}
 	if err := os.MkdirAll(rec.SnapshotDir, 0o700); err != nil {
 		st.Close()
 		return nil, fmt.Errorf("create %s: %w", rec.SnapshotDir, err)
@@ -332,12 +343,13 @@ func Start(ctx context.Context, cfg Config, logOut io.Writer) (*Running, error) 
 		st.Close()
 		return nil, err
 	}
-	authSvc := &service.Auth{Store: st, Throttle: auth.NewThrottle(5, 15*time.Minute, time.Now), Now: time.Now, Log: log}
+	authSvc := &service.Auth{Store: st, Throttle: auth.NewThrottle(5, 15*time.Minute, time.Now), Now: time.Now, Log: log, Queue: rec}
 	authSvc.ConsoleURL = func(context.Context) string { return cfg.ConsoleURL } // invite links (IAM-04)
 	resSvc := &service.Resources{Store: st, Box: box, Engine: router, Hypervisor: router, SnapshotDir: rec.SnapshotDir, Queue: rec, Now: time.Now, Log: log,
 		Messaging: rec.Broker, Mail: mailClient, Metrics: metrics, Objects: opener}
 	authSvc.SendMail = resSvc.SendSystemEmail // invite links (IAM-04)
 	resSvc.MachineOnline = mgr.Online
+	resSvc.Copier, resSvc.CopiesDir = rec, rec.CopiesDir
 	idem := &service.Idempotency{Store: st, Now: time.Now}
 	var listenURL string // set once the listener is bound
 	serverURL := func(context.Context) string { return service.ServerURL(cfg.ConsoleURL, listenURL) }
@@ -401,8 +413,7 @@ func Start(ctx context.Context, cfg Config, logOut io.Writer) (*Running, error) 
 	wg.Add(7)
 	go func() {
 		defer wg.Done()
-		mgr.RunStandby(workCtx, machines.StandbyConfig{DBPath: filepath.Join(cfg.DataDir, "enclave.db"), KeyPath: filepath.Join(cfg.DataDir, "master.key"),
-			TempDir: filepath.Join(cfg.DataDir, "tmp"), Every: cfg.StandbyEvery})
+		mgr.RunStandby(workCtx, copies)
 	}()
 	go func() {
 		defer wg.Done()

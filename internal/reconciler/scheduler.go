@@ -298,11 +298,12 @@ func (r *Reconciler) jobRun(ctx context.Context, res *domain.Resource, run *doma
 		return engine.JobRun{}, 0, fmt.Errorf("the job's spec is unreadable: %w", err)
 	}
 	s := raw.(api.JobSpec)
-	jr := engine.JobRun{RunID: run.ID, ResourceID: res.ID, Name: res.Name, Image: s.Image, Command: s.Command, Env: map[string]string{}, MemoryMiB: s.MemoryMiB}
+	jr := engine.JobRun{RunID: run.ID, ResourceID: res.ID, Name: res.Name, Image: s.Image, Command: s.Command, MemoryMiB: s.MemoryMiB}
 	if jr.Mounts, err = r.resolveMounts(ctx, res.Project, s.Volumes); err != nil {
 		return jr, 0, err
 	}
-	secretEnv := map[string]string{}
+	env, secretEnv := map[string]string{}, map[string]string{}
+	credentials := s.ImageCredentialsSecret
 	var access map[string]string // bucket access variables, set last (BKA-04)
 	network, subnet := s.Network, s.Subnet
 	if s.App != "" {
@@ -316,19 +317,19 @@ func (r *Reconciler) jobRun(ctx context.Context, res *domain.Resource, run *doma
 		}
 		a := araw.(api.AppSpec)
 		// An app job runs in its app's network (NET-03).
-		jr.Image, network, subnet = a.Image, a.Network, a.Subnet
+		jr.Image, network, subnet, credentials = a.Image, a.Network, a.Subnet, a.ImageCredentialsSecret
 		if a.Source != nil { // a source app: its serving built image (ADR-019)
 			img, _ := app.Outputs[OutputBuiltImage].(string)
 			if img == "" {
 				return jr, 0, fmt.Errorf("the app %s hasn't been built yet", s.App)
 			}
-			jr.Image = img
+			jr.Image, credentials = img, "" // built here, never pulled
 		}
 		if len(jr.Command) == 0 {
 			jr.Command = a.Command
 		}
 		for k, v := range a.Env {
-			jr.Env[k] = v
+			env[k] = v
 		}
 		for k, v := range a.SecretEnv {
 			secretEnv[k] = v
@@ -340,22 +341,21 @@ func (r *Reconciler) jobRun(ctx context.Context, res *domain.Resource, run *doma
 			}
 		}
 	}
+	if jr.Registry, err = r.registryCredentials(ctx, res.Project, credentials); err != nil {
+		return jr, 0, err
+	}
 	if jr.Placement, err = r.placement(ctx, res.Project, network, subnet); err != nil {
 		return jr, 0, err
 	}
 	for k, v := range s.Env {
-		jr.Env[k] = v
+		env[k] = v
 		delete(secretEnv, k)
 	}
 	for k, v := range s.SecretEnv {
 		secretEnv[k] = v
 	}
-	for k, name := range secretEnv {
-		v, err := r.secretValue(ctx, res.Project, name)
-		if err != nil {
-			return jr, 0, err
-		}
-		jr.Env[k] = v
+	if jr.Env, err = r.environment(ctx, res.Project, env, secretEnv); err != nil {
+		return jr, 0, err
 	}
 	if len(s.BucketAccess) > 0 {
 		if access, err = r.grantBucketAccess(ctx, res, s.BucketAccess); err != nil {

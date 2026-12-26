@@ -6,9 +6,9 @@
 | Document ID | L5-004-user-guide-v1 |
 | Layer | L5 — Operations |
 | Status | Draft |
-| Version | v9 |
+| Version | v11 |
 | Created | 2026-10-23 |
-| Last Updated | 2026-10-27 |
+| Last Updated | 2026-12-26 |
 | Owner | Soupler |
 | Reviewers | Soupler |
 | Copyright | © 2026 Soupler |
@@ -38,7 +38,7 @@ There are two ways to get the program. **Install it** (§1a): one command, and n
 What runs where:
 
 - **The server** (`enclave server`) is the program running. It serves the console and the API on port 7070, keeps its database and keys in a folder (`~/.enclave`), and talks to Docker to create and watch containers.
-- **Docker** (Docker Desktop on a Mac, Docker Engine on Linux) is what actually runs your databases and apps. EnclaveStack does not replace Docker; it drives it.
+- **Docker** (Docker Desktop or Colima on a Mac, Docker Engine on Linux) is what actually runs your databases and apps. EnclaveStack does not replace Docker; it drives it.
 - **Your containers** are named `es-<kind>-<name>` (for example `es-database-orders`). They keep running if you stop the server, and EnclaveStack picks them up again when you start it.
 
 ## 1a · Install it without building
@@ -71,7 +71,7 @@ If you install this way, skip §2.2 – §4: they are for building from source.
 | Need | Version | Why | Check |
 |---|---|---|---|
 | A Mac or a Linux computer | macOS or Linux, 64-bit | Windows is not supported | |
-| **Docker**, running | Docker Desktop, or Docker Engine 23 or later | Runs your databases and apps. Not needed for the sample-data demo | `docker info` prints server details, not an error |
+| **Docker**, running | Docker Desktop, Colima, or Docker Engine 23 or later. One of them is enough | Runs your databases and apps. Not needed for the sample-data demo | `docker info` prints server details, not an error |
 | **Go** | 1.26 or later | Builds the program | `go version` |
 | **Node.js** | 22.12 or later | Builds the web console | `node -v` |
 | **pnpm** | 9 | Installs the console's libraries | `pnpm -v` |
@@ -80,7 +80,7 @@ If you install this way, skip §2.2 – §4: they are for building from source.
 | **OpenTofu** | optional, current release | Only for the OpenTofu way of using it | `tofu version` |
 | **QEMU** | optional, 8 or later | Only if you want VMs | `qemu-system-aarch64 --version` (or `qemu-system-x86_64`) |
 
-Disk and memory: the build needs a few hundred MB, and each container you create uses what its image needs. On a Mac, Docker runs in a virtual machine, so what your containers may use is limited by Docker Desktop's memory setting, not by the Mac's total.
+Disk and memory: the build needs a few hundred MB, and each container you create uses what its image needs. On a Mac, Docker runs in a virtual machine, so what your containers may use is limited by that machine's memory (Docker Desktop's setting, or `colima start --memory 6`), not by the Mac's total.
 
 ### 2.2 Installing the tools
 
@@ -89,6 +89,7 @@ Disk and memory: the build needs a few hundred MB, and each container you create
 ```bash
 brew install go node pnpm git make        # the build tools
 brew install --cask docker                # Docker Desktop; open it once and wait until it says it is running
+# or, free and without a window:  brew install colima docker && colima start --memory 6
 brew install opentofu                     # optional: only for the OpenTofu way
 brew install qemu                         # optional: only for VMs
 ```
@@ -751,7 +752,7 @@ In this order, so nothing is left running:
 | `make: *** No rule to make target 'start'` | You are not in the repository folder, or the code is old | `cd` into the `enclavestack` folder; `git pull` |
 | `make start` fails early with `go: command not found` / `pnpm: command not found` | A tool from §2 is missing | Install it, open a new terminal, check with the table in §2.1 |
 | Build fails with "requires go >= 1.26" or a Node version error | The tool is too old | Upgrade Go or Node |
-| The console shows a banner "engine unavailable" | Docker is not running | Start Docker Desktop (Mac) or the Docker service (Linux); queued work resumes |
+| The console shows a banner "engine unavailable" | Docker is not running | Start Docker Desktop or run `colima start` (Mac), or start the Docker service (Linux); queued work resumes |
 | `listen on 127.0.0.1:7070: address already in use` | Another server (or demo) is running | Stop it, or `make start ARGS='--listen 127.0.0.1:7171'` |
 | Setup page asks for a code you do not have | You closed the terminal that printed it | Restart the server; a new code is printed |
 | `enclave: command not found` | The terminal does not know the command | `make install`, then open a new terminal (or `hash -r`); or use `./build/enclave` |
@@ -763,7 +764,7 @@ In this order, so nothing is left running:
 | `tofu` says the provider `enclavestack/enclave` cannot be found | The dev override file is not in use | Use `make tofu`, or follow §8.7 exactly |
 | `tofu plan` says a resource "already exists" | The state file was deleted or belongs to another folder | Delete the existing resource (console or `enclave delete`), or restore the state file |
 | A published port does not answer from another device | Ports bind to `127.0.0.1` by default | `--publish-address 0.0.0.0` (and mind your network) |
-| `make demo` or `make start` reports Docker socket errors on a Mac | Docker Desktop is not up yet | Wait until Docker Desktop says it is running; EnclaveStack also looks for `~/.docker/run/docker.sock` |
+| `make demo` or `make start` reports Docker socket errors on a Mac | Docker Desktop or Colima is not up yet | Start it. EnclaveStack finds both by itself, also when they start later. For a Colima profile of another name, or any other engine: `export DOCKER_HOST=unix://$HOME/.colima/NAME/docker.sock` |
 
 If a problem is not here, `enclave events <kind> <name>`, `enclave logs <kind> <name>` and the server's own terminal output say what happened; `--log-level debug` adds detail.
 
@@ -783,7 +784,7 @@ If a problem is not here, `enclave events <kind> <name>`, `enclave logs <kind> <
 | **State file** | OpenTofu's memory of what it created; never commit it |
 | **Machine** | A computer EnclaveStack runs resources on. The one you started it on is the *main machine*; you can add more |
 | **Stack** | A product installed from the catalogue as one unit: an app with its database, storage and domain |
-| **DNS** | The internet's phone book: turns a name such as `dev.galiaraa.com` into an address (§15) |
+| **DNS** | The internet's phone book: turns a name such as `dev.example.com` into an address (§15) |
 | **NAT / CGNAT** | Your router (NAT), and often your internet provider too (CGNAT), hiding your devices behind a shared address, so nothing outside can start a connection to them (§15.2) |
 | **Edge** | A server on the internet with a public address that receives visitors for you: Cloudflare's, Tailscale's or ngrok's network, or your own rented server (§15.3) |
 | **Tunnel** | A line your computer opens **out** to an edge and keeps open, so visitors' requests can come back down it (§15.3) |
@@ -847,6 +848,8 @@ Every page in the console shows a resource's **Details**: each line is a label, 
 | Engine | The software that runs it, and its version. |
 | Version | The version that runs now. |
 | Image | The container image or machine image it runs. |
+| Image credentials | The secret its private image is pulled with. |
+| Before each deploy | A command that must succeed before a new revision starts; if it fails, the old revision keeps serving. |
 | Source | The Git repository and branch it is built from. |
 | Built commit | The commit the running image was built from. |
 | Built image | The image built from the source. |
@@ -858,11 +861,15 @@ Every page in the console shows a resource's **Details**: each line is a label, 
 | Replicas | How many copies run at once. |
 | Running replicas | How many copies run right now. |
 | Memory | The most memory it may use; past it, it is restarted. |
-| Max memory | The most memory the cache keeps; older keys are dropped past it. |
+| Max memory | The most memory the cache keeps. |
+| When full | What the cache does at its memory limit: evict keys, or refuse writes and keep every key. |
 | Published | Whether it is reachable from this computer on a fixed port, not only inside EnclaveStack. |
 | Deploy strategy | How a change rolls out: rolling keeps it serving; recreate stops it first. |
 | Health check | How EnclaveStack decides it is working. |
 | Versioning | Whether old versions of changed or deleted files are kept. |
+| Lives in | Outside EnclaveStack means the files are at another provider: EnclaveStack uses the bucket and never creates, changes or deletes it. |
+| Outside bucket | The bucket’s name at that provider. |
+| Outside keys | The secret holding the keys EnclaveStack and your apps use for it. What they may do is set at that provider. |
 | Size | How big it is. |
 | Root disk | The size of the VM’s main disk. |
 | Disks | Extra disk volumes attached to the VM. |
@@ -957,6 +964,7 @@ Every page in the console shows a resource's **Details**: each line is a label, 
 | Stored in | Where the backups are written. |
 | Keeps | Which backups are kept; older ones are deleted. |
 | Key prefix | The folder the backups are written under. |
+| Encrypted with | The secret whose passphrase opens the backups. Keep a copy of the passphrase outside EnclaveStack: without it they can’t be opened. |
 | Last successful backup | When the last backup that worked finished. |
 
 **Monitoring**
@@ -1046,6 +1054,11 @@ Every page in the console shows a resource's **Details**: each line is a label, 
 | Built from | The branch or pull request this preview builds. |
 | Pull request | The pull request it was made for. |
 | Deleted after | It is deleted then unless a push comes first. |
+| Data copied from | The environment its data was last copied from. |
+| Data copied | When that copy finished. |
+| Last copy failed | Why the last copy was refused or taken back. Its data is as it was before. |
+| Data before the copy | When the data that Undo the copy brings back was set aside. |
+| Name used elsewhere | Yes means another environment answers for this DNS name. It moves here when this project is live. |
 
 ## 15 · Reach your apps from the internet
 
@@ -1055,9 +1068,9 @@ This section explains how someone on a phone, anywhere, can open an app running 
 
 ### 15.1 How a website visit works
 
-Opening `https://stage.galiaraa.com` on a phone takes two steps:
+Opening `https://stage.example.com` on a phone takes two steps:
 
-1. **Find the address.** The phone asks **DNS**, the internet's phone book: "where is `stage.galiaraa.com`?" DNS answers with an **IP address**, such as `104.16.5.20`. Your **domain** (`galiaraa.com`) is your listing in that phone book, which you rent from a registrar.
+1. **Find the address.** The phone asks **DNS**, the internet's phone book: "where is `stage.example.com`?" DNS answers with an **IP address**, such as `104.16.5.20`. Your **domain** (`example.com`) is your listing in that phone book, which you rent from a registrar.
 2. **Connect to it.** The phone opens a connection to that address on **port 443** (HTTPS) and asks for the page. The connection is encrypted (**TLS**: the padlock in the browser).
 
 So a public website needs a phone-book entry, and a computer at that address that accepts connections from strangers.
@@ -1089,7 +1102,7 @@ What always works is going **out**. Everything below uses that.
 
 ```
    Visitor's phone
-         │  ② "stage.galiaraa.com" → DNS → the edge's address
+         │  ② "stage.example.com" → DNS → the edge's address
          ▼
  ┌──────────────────────────┐
  │  EDGE on the internet     │  ③ checks the visitor, then sends the request
@@ -1124,13 +1137,13 @@ Every way in is installed from **Catalogue › Public access**, and any app is m
 
 | | **Quick link** | **Tailscale** | **ngrok** | **Custom** |
 |---|---|---|---|---|
-| Your address | `random-words.trycloudflare.com`, changes on every restart | `galiaraa-stage-web.your-tailnet.ts.net`, stays the same | one address per ngrok account | whatever that service gives |
+| Your address | `random-words.trycloudflare.com`, changes on every restart | `acme-stage-web.your-tailnet.ts.net`, stays the same | one address per ngrok account | whatever that service gives |
 | You need | nothing | a free Tailscale account | a free ngrok account | that service's container image |
 | Who can open it | anyone with the link (behind the gate) | **private**: only your own devices with Tailscale; or **public**: anyone (behind the gate) | anyone with the link (behind the gate) | as that service allows |
 | Limits | 200 requests at once; for demos | Tailscale limits public bandwidth; not for production | about 1 GB and 20,000 requests a month, and a warning page first | that service's |
 | Good for | a five-minute demo | dev and stage for your team, every day | a quick share | a service EnclaveStack doesn't know |
 
-**Your own domain** (`stage.galiaraa.com`):
+**Your own domain** (`stage.example.com`):
 
 | | **Cloudflare tunnel** | **Your own server (relay)** |
 |---|---|---|
@@ -1166,7 +1179,7 @@ Open the URL on any device. You'll see EnclaveStack's sign-in page first; sign i
 
 ### 15.7 Tailscale: a stable address, private or public
 
-Tailscale is a free app that puts your devices on one private network (a **tailnet**), wherever they are. It uses the same encryption EnclaveStack uses between machines (WireGuard). EnclaveStack can add an app to your tailnet as a device of its own, with a stable address such as `https://galiaraa-stage-web.your-tailnet.ts.net`.
+Tailscale is a free app that puts your devices on one private network (a **tailnet**), wherever they are. It uses the same encryption EnclaveStack uses between machines (WireGuard). EnclaveStack can add an app to your tailnet as a device of its own, with a stable address such as `https://acme-stage-web.your-tailnet.ts.net`.
 
 - **Private** (Tailscale *Serve*): only devices signed in to your tailnet can open it. The app isn't on the internet at all. That's the safest way for you and your team to use dev and stage from your phones.
 - **Public** (Tailscale *Funnel*): anyone with the link can open it, behind EnclaveStack's gate. Use it to show a client.
@@ -1178,10 +1191,10 @@ Tailscale is a free app that puts your devices on one private network (a **tailn
 
 **Then:**
 ```sh
-enclave project use galiaraa-stage
+enclave project use acme-stage
 enclave secret create ts-key --value '{"authKey":"tskey-auth-…"}'
 enclave tunnel create stage-ts --provider tailscale --credentials ts-key --app web --mode private --wait
-enclave tunnel get stage-ts        # url: https://galiaraa-stage-web.<your tailnet>.ts.net
+enclave tunnel get stage-ts        # url: https://acme-stage-web.<your tailnet>.ts.net
 ```
 Open it on your phone with Tailscale on. When a client needs it: `enclave tunnel update stage-ts --mode public --gate password --gate-password-secret stage-pass`.
 
@@ -1198,22 +1211,22 @@ In the console: **Catalogue › Public access › Tailscale › Install**, or **
 
 ### 15.9 Stage on your own domain, with Cloudflare, while prod stays on AWS
 
-This is the Galiaraa setup: production runs on AWS, and **stage** runs on EnclaveStack in the project `galiaraa-stage`, with an app `web`. One EnclaveStack environment uses your whole domain's zone. EnclaveStack only ever writes the record of its own domain (`stage`), and never changes prod's records.
+In this example, production runs on AWS, and **stage** runs on EnclaveStack in the project `acme-stage`, with an app `web`. One EnclaveStack environment uses your whole domain's zone. EnclaveStack only ever writes the record of its own domain (`stage`), and never changes prod's records.
 
 **Once: move your domain's DNS to Cloudflare** (free). Your domain can stay registered where it is, and prod keeps running on AWS.
-1. Sign up at cloudflare.com, choose **Add a site**, type `galiaraa.com`, pick the Free plan. Cloudflare copies your existing records, prod's included. **Check them against your current DNS** (Route 53 or wherever it is now) before going on. A Route 53 "alias" to a load balancer becomes a `CNAME` to the load balancer's name, which Cloudflare allows at the apex too.
+1. Sign up at cloudflare.com, choose **Add a site**, type `example.com`, pick the Free plan. Cloudflare copies your existing records, prod's included. **Check them against your current DNS** (Route 53 or wherever it is now) before going on. A Route 53 "alias" to a load balancer becomes a `CNAME` to the load balancer's name, which Cloudflare allows at the apex too.
 2. Cloudflare shows two **name servers**. At your registrar, replace the domain's name servers with those two. It takes minutes to a day, and prod keeps answering throughout, because both sides hold the same records.
-3. Make an API token: **My Profile › API Tokens › Create Token › Custom token**, with Account › **Cloudflare Tunnel › Edit**, Zone › **DNS › Edit** (zone `galiaraa.com`), and Account › **Access: Apps and Policies › Edit** if you'll use Cloudflare Access. Note your **account ID** from the domain's overview page.
+3. Make an API token: **My Profile › API Tokens › Create Token › Custom token**, with Account › **Cloudflare Tunnel › Edit**, Zone › **DNS › Edit** (zone `example.com`), and Account › **Access: Apps and Policies › Edit** if you'll use Cloudflare Access. Note your **account ID** from the domain's overview page.
 
 **Then, in the stage project:**
 ```sh
-enclave project use galiaraa-stage
+enclave project use acme-stage
 enclave secret create cf --value '<token>'
-enclave zone create galiaraa --provider cloudflare --zone galiaraa.com --credentials cf --wait
+enclave zone create acme --provider cloudflare --zone example.com --credentials cf --wait
 enclave tunnel create home --provider cloudflare --credentials cf --account-id <account id> --wait
-enclave domain create stage.galiaraa.com --app web --tunnel home --zone galiaraa --gate signin --wait
+enclave domain create stage.example.com --app web --tunnel home --zone acme --gate signin --wait
 ```
-One token serves the zone and the tunnel; EnclaveStack never stores the tunnel's own run token, it asks Cloudflare for it each time it starts the connector. EnclaveStack creates the tunnel (Cloudflare shows `enclave-galiaraa-stage-home` as **Healthy** under **Zero Trust › Networks › Tunnels**), writes the one record `stage`, and routes it. Open `https://stage.galiaraa.com` on your phone on mobile data: sign in, and you're on stage.
+One token serves the zone and the tunnel; EnclaveStack never stores the tunnel's own run token, it asks Cloudflare for it each time it starts the connector. EnclaveStack creates the tunnel (Cloudflare shows `enclave-acme-stage-home` as **Healthy** under **Zero Trust › Networks › Tunnels**), writes the one record `stage`, and routes it. Open `https://stage.example.com` on your phone on mobile data: sign in, and you're on stage.
 
 **Don't want to move prod's DNS?** Use your own server instead (§15.10). It works with the zone where it is now, Route 53 included, and EnclaveStack adds only the `stage` record there.
 
@@ -1227,15 +1240,15 @@ A Cloudflare tunnel can't work while the DNS stays at GoDaddy, because Cloudflar
 Giving a client access to stage without an EnclaveStack account:
 ```sh
 enclave secret create stage-pass --value '{"username":"client","password":"<a long password>"}'
-enclave domain update stage.galiaraa.com --gate password --gate-password-secret stage-pass
+enclave domain update stage.example.com --gate password --gate-password-secret stage-pass
 ```
 Letting a payment provider's webhooks through the gate: `--gate-open-path /webhooks/`.
 
 In the console the same is: **Tunnels › New tunnel › Cloudflare**, then on a domain, **Public access › From the internet**.
 
-**More than one environment** (dev and stage, say). Each environment is its own project with its own zone and its own tunnel; nothing is shared between projects. Each project's zone is a **subdomain zone**, `dev.galiaraa.com` and `stage.galiaraa.com`: a zone of its own at your DNS provider, handed over from `galiaraa.com` by two `NS` records there.
-- **Route 53:** create a hosted zone `stage.galiaraa.com` (about $0.50 a month), copy its four name servers into an `NS` record `stage` in `galiaraa.com`, and use that zone in the stage project with a relay (§15.10).
-- **Cloudflare:** a subdomain zone needs Cloudflare's Enterprise plan. Then it works exactly as above, with `--zone stage.galiaraa.com`.
+**More than one environment** (dev and stage, say). Each environment is its own project with its own zone and its own tunnel; nothing is shared between projects. Each project's zone is a **subdomain zone**, `dev.example.com` and `stage.example.com`: a zone of its own at your DNS provider, handed over from `example.com` by two `NS` records there.
+- **Route 53:** create a hosted zone `stage.example.com` (about $0.50 a month), copy its four name servers into an `NS` record `stage` in `example.com`, and use that zone in the stage project with a relay (§15.10).
+- **Cloudflare:** a subdomain zone needs Cloudflare's Enterprise plan. Then it works exactly as above, with `--zone stage.example.com`.
 
 ### 15.10 Your own server instead of Cloudflare
 
@@ -1246,8 +1259,8 @@ In the console the same is: **Tunnels › New tunnel › Cloudflare**, then on a
 5. Add your existing zone, wherever it is (Route 53 here), and the domain:
    ```sh
    enclave secret create r53 --value '{"accessKeyId":"…","secretAccessKey":"…"}'
-   enclave zone create galiaraa --provider route53 --zone galiaraa.com --credentials r53 --wait
-   enclave domain create stage.galiaraa.com --app web --tunnel edge --zone galiaraa --wait
+   enclave zone create acme --provider route53 --zone example.com --credentials r53 --wait
+   enclave domain create stage.example.com --app web --tunnel edge --zone acme --wait
    ```
    EnclaveStack writes one `A` record, `stage`, pointing at the server; prod's records stay as they are. Without a zone, it tells you the record to add yourself.
 
@@ -1259,7 +1272,7 @@ The certificate is a normal Let's Encrypt one, made and kept at home. The server
 |---|---|---|
 | Tunnel **Reconnecting** | The connector lost its line to the edge (your internet dropped, or Cloudflare is having trouble) | Nothing; it reconnects by itself. If it lasts, check your internet |
 | "Cloudflare tunnels need the domain's DNS at Cloudflare" | The domain's zone is at another provider | Move the DNS to Cloudflare (§15.9) or use a relay (§15.10) |
-| "stage.galiaraa.com isn't a zone in this … account" | You added a subdomain zone that doesn't exist at the provider | Create it there first (Route 53 hosted zone; Cloudflare Enterprise), or use the whole domain for a single environment (§15.9) |
+| "stage.example.com isn't a zone in this … account" | You added a subdomain zone that doesn't exist at the provider | Create it there first (Route 53 hosted zone; Cloudflare Enterprise), or use the whole domain for a single environment (§15.9) |
 | "The token can't edit tunnels: add …" | The API token is missing a permission | Edit the token at Cloudflare, add what it names, then **Retry** |
 | DNS record **Different value** | A record with that name already exists and points elsewhere | Delete or change it at your DNS provider; EnclaveStack never overwrites it |
 | "This environment is private." | You signed in, but you have no role in that project | Ask an owner of the project to add you |
@@ -1440,6 +1453,232 @@ A **standby** is a second computer that keeps a copy of this one's control plane
 
 There's one standby at a time. Automatic takeover is off by default, because a cut network looks the same as a lost machine; turn it on with `enclave agent run --auto-promote-after 5m` on the standby if you accept that.
 
+## 18 · Move a product here from another cloud
+
+This section covers what a product that already runs elsewhere usually needs. Each setting is also in the console (the app's or cache's form) and in OpenTofu.
+
+**The database keeps its version.** PostgreSQL 15, 16 and 17 are available: `enclave db create main --version 15 --wait`.
+
+### 18.1 A Redis that never drops your data
+
+By default a cache drops the least recently used keys when it's full. That's right for data your app can make again, and wrong for queues, sessions and locks. Make those **durable**:
+
+```sh
+enclave cache create events --mode durable --max-memory 512 --wait
+```
+
+When a durable cache is full, new writes fail with an `OOM` error and everything already in it stays. Make it large enough, and add an alert on its memory. You can change the mode later with `enclave cache update events --mode durable`; the cache restarts and keeps its port and data.
+
+### 18.2 Private images
+
+Keep the registry's sign-in as a secret, then name it on the app, job or function.
+
+| Registry | The secret's value |
+|---|---|
+| GitHub, GitLab, Docker Hub or your own | `{"username": "…", "password": "…"}`; use a token that may only read packages as the password |
+| Amazon ECR | `{"accessKey": "…", "secretKey": "…"}` of an IAM user that may only read ECR. EnclaveStack gets a fresh sign-in for every pull, so nothing expires |
+
+```sh
+enclave secret create registry --from-stdin < registry.json
+enclave app create api --image ghcr.io/acme/api:1.4 --image-credentials registry --port 3000 --wait
+```
+
+A job that runs as an app uses the app's credentials. If the registry refuses them, the deploy fails and names the secret, and the revision that was serving keeps serving.
+
+### 18.3 Run a migration before each deploy
+
+A **before-deploy** command runs once for each new revision, after its image is pulled and before anything that serves is touched. Give one `--before-deploy` for each argument:
+
+```sh
+enclave app update api --before-deploy node --before-deploy migrate.js --before-deploy-timeout 5m --wait
+```
+
+- It gets the app's environment, secrets, volumes and network, and runs in the new image. `--before-deploy-image` runs it in another one, for a product with an image just for migrations.
+- If it fails or runs out of time (10 minutes unless you say otherwise), the deploy stops. The app's message has the exit code and the last output, and the old revision keeps serving.
+- The old revision still serves while it runs, so a migration must work with the old code too: add a column first, and remove the old one in a later release.
+- It must be safe to run twice. If EnclaveStack restarts in the middle of it, it starts again.
+- Restarting an app doesn't run it. Previews never run it, because they'd change the real app's database.
+
+To remove it: `enclave app update api --before-deploy ""`.
+
+### 18.4 Files that stay in S3
+
+A bucket can be one you already have at AWS or another S3 service. EnclaveStack uses it and never creates, changes or deletes it, so a product can move here while its files stay where they are.
+
+```sh
+enclave secret create aws-media --from-stdin < keys.json     # {"accessKey": "…", "secretKey": "…"}
+enclave bucket create media --external-endpoint https://s3.ap-south-1.amazonaws.com \
+  --external-bucket acme-media --external-credentials aws-media --wait
+enclave app update api --bucket media:readwrite --wait
+```
+
+- Apps get the same variables as for any other bucket, with this bucket's address and keys. EnclaveStack can't limit those keys, so limit them at the provider: `s3:ListBucket`, `s3:GetObject`, `s3:PutObject` and `s3:DeleteObject` on that one bucket.
+- One app's buckets must all be in one place with one credentials secret, because a program has one set of AWS variables.
+- Versioning, public reads and CORS are set at the provider. A CDN of EnclaveStack can't serve an outside bucket.
+- A function trigger or a transcoder on an outside bucket asks the provider for its list of files again and again, and the provider bills those requests.
+- Deleting the bucket here removes only EnclaveStack's note of it. Every file stays.
+
+### 18.5 Back up EnclaveStack itself
+
+Backups of databases don't bring back your projects, apps and secrets. A backup of the **control plane** does: it holds every setting and every secret, so it is always encrypted, and only a machine admin can make one.
+
+```sh
+openssl rand -base64 32 | tee passphrase.txt | enclave secret create backup-passphrase --from-stdin
+enclave backup create enclave --control-plane --encryption-secret backup-passphrase \
+  --s3-endpoint https://s3.ap-south-1.amazonaws.com --s3-bucket acme-backups --s3-credentials aws-backups \
+  --schedule "0 * * * *" --wait
+```
+
+**Put the passphrase in a password manager and delete `passphrase.txt`.** Without it nobody can open these backups, and the copy inside EnclaveStack is lost together with the machine. Keep these backups outside the machine too.
+
+Any other backup can be encrypted the same way with `--encryption-secret`.
+
+**To bring it back** on a new machine, install the same EnclaveStack version or a newer one, then:
+
+1. Make sure the old machine is off and stays off. Two machines running the same apps would both write to your buckets and send your emails.
+2. Get the control plane:
+
+   ```sh
+   export AWS_ACCESS_KEY_ID=… AWS_SECRET_ACCESS_KEY=…
+   enclave server restore --s3-endpoint https://s3.ap-south-1.amazonaws.com --s3-bucket acme-backups
+   ```
+
+   It asks for the passphrase and takes the newest backup. It never writes over a control plane that is already there. `--file` restores one you downloaded.
+3. Start it: `enclave server`. Sign in as before. Its apps start again.
+4. **Restore the data straight away.** Databases, caches and volumes start empty. Restore each from its own backup:
+
+   ```sh
+   enclave backup runs orders-nightly
+   enclave backup restore orders-nightly --run run_… --replace
+   ```
+
+   Do this before the next scheduled backups. They would back up the empty database, and in time push out the good backups.
+
+### 18.6 Describe the whole product in one file
+
+Keep an `enclave.yaml` in your product's repository. It names everything the product needs, once, and what differs in each environment. [`examples/environments/enclave.yaml`](../../examples/environments/enclave.yaml) is one you can run.
+
+```yaml
+name: acme
+vars: { tag: "1.4" }
+secrets: [jwt]                 # names only; the file never holds a value
+resources:
+  database/main: { version: "15" }
+  cache/events: { mode: durable }
+  app/api:
+    image: ghcr.io/acme/api:${tag}
+    port: 3000
+    secretEnv: { JWT: jwt }
+environments:
+  stage: { server: home }
+  prod:
+    server: cloud
+    resources:
+      app/api: { replicas: 2 }
+copy:
+  database/main: { leaveOut: [audit_log], mask: { users.email: email } }
+```
+
+Each resource is `kind/name` with the fields of its spec, as in `enclave get KIND NAME -o json`. An environment's own fields replace the common ones; in `env` and `secretEnv` only the variables you name change, and `null` leaves one out. An environment is a server you signed in to under a name:
+
+```sh
+enclave login --name home  --server http://127.0.0.1:7100
+enclave login --name cloud --server https://enclave.example.com
+enclave up prod --secrets secrets.txt      # name=value lines; or leave it out to be asked
+enclave up stage --secrets-from prod
+enclave envs
+```
+
+**Connecting an app to its database.** EnclaveStack makes the password and keeps it in the secret `<database>-password`. Write the address your product expects like this:
+
+```yaml
+  app/api:
+    env: { DATABASE_URL: "postgres://main:$(DB_PASSWORD)@${host:database/main}:5432/main" }
+    secretEnv: { DB_PASSWORD: main-password }
+```
+
+`${host:kind/name}` is the internal address of another resource, right in every environment. `$(DB_PASSWORD)` is filled in with the secret when the app starts, and never shown. The second also works without an app file: `--env` with `--secret-env`, in the console's form and in OpenTofu.
+
+**Several apps on one database.** Give the migration (§18.3) to one app and put that app first: `first: [app/api]` at the top of the file. The others change only after it is ready, and not at all if the migration fails.
+
+If only one environment needs a secret, such as live payment keys, list it under that environment: `prod: { server: cloud, secrets: [payment-key] }`.
+
+`up` shows what it would change and asks. Run it again after every change to the file; `--set tag=1.5` changes a variable for one run. It never deletes what isn't in the file unless you add `--prune`. The first environment you make becomes the **live** one.
+
+Two environments can also be two projects of one server: give each a `project`. Then hostnames of domains, names of buckets inside EnclaveStack and network ranges must differ, because a server has each of them once.
+
+### 18.7 Turn an environment off and on
+
+```sh
+enclave stop stage
+enclave start stage
+```
+
+Everything in it stops, and its data, addresses and settings stay. In the console, **Settings › Projects** has **Pause** (apps, functions, jobs and VMs stop; databases keep running), **Stop** and **Start**.
+
+This stops the containers, not the computer. A cloud server you pay for by the hour is still billed until you stop the server itself.
+
+### 18.8 Copy the data
+
+`enclave copy prod stage` makes stage hold what prod holds now: databases, caches, volumes and buckets. Stage is paused meanwhile and prod keeps running. Every copy is compared with its source.
+
+- **It is a copy of one moment.** What prod gets afterwards isn't in stage until you copy again. `enclave envs` shows when that was.
+- **Personal data.** Tables under `leaveOut` arrive empty, and columns under `mask` are changed before anything leaves prod's machine (`null`, `hash`, `email` or `text:WORDS`). This works for PostgreSQL. Other databases, caches, volumes and buckets are copied as they are, so keep a queue or a session cache with personal data out of stage: `cache/events: { skip: true }` under `copy`. `enclave switch` still takes everything.
+- **Undo.** Stage's data from before is kept until the next copy. Pause stage, open the database in the console, and choose **Undo the copy**.
+- **Buckets.** New and changed files are copied and nothing is deleted in stage. A file over 5 GiB is refused. Content types come from file names, and cache headers aren't copied.
+- The live environment is never copied into.
+
+**To and from a database EnclaveStack doesn't run**, such as Amazon RDS, use the engine's own dumps:
+
+```sh
+pg_dump --format=custom --no-owner --no-acl -f main.dump "$RDS_URL"   # where RDS can be reached
+enclave stop stage
+enclave db load main main.dump --server home --project shop-stage
+enclave start stage
+
+enclave db dump main -f main.dump --server home --project shop-stage   # and back
+pg_restore --clean --if-exists --no-owner --no-acl --exit-on-error -d "$RDS_URL" main.dump
+```
+
+A dump that can't be loaded without an error changes nothing: the earlier data comes back, and the command says why. Nothing is masked, and the file holds everything: load real data into an environment of its own, and use `enclave copy` from there to stage, which masks it. Delete the file afterwards.
+
+Both commands work on a stopped environment: its databases run just for that. Stop it before the last dump of a move, so nothing is written afterwards.
+
+**Bringing your data on the first day.** Nothing is loaded into the live environment, and the first one becomes live by itself. Hold that back: `enclave up prod --not-live`, `enclave stop prod`, `enclave db load …`, `enclave start prod`, and then `enclave up prod` makes it live.
+
+*An extension that isn't in the ordinary PostgreSQL image*, such as RDS's `pgaudit`, stops the load. Restore the dump without it into a throwaway `postgres` container (`pg_restore -l`, drop its lines, `pg_restore -L`), and dump that.
+
+### 18.9 Move production
+
+`enclave switch prod stage` makes stage the live environment, with all of prod's data:
+
+1. prod is paused, so nothing is written any more. **Your users can't reach the product from here until step 4.**
+2. Everything is copied, unmasked, and compared.
+3. The live mark moves.
+4. stage starts, and DNS names in a zone EnclaveStack manages move to it. For the others the command says where to point them.
+5. prod is stopped. Its data stays.
+
+If something fails before step 5, prod becomes live again and starts. An app that keeps crashing in stage is given four tries, not the usual eight, so you are back within a minute or two. Nothing written in prod is lost, because it was off all along. If the command itself is cut off, run it again and it finishes.
+
+Practise with `copy` first: it takes about as long as the switch will. After a switch, the product's old address may be remembered by DNS for as long as the record's TTL.
+
+Only one environment is live at a time. EnclaveStack doesn't merge data written in two places.
+
+### 18.10 Keep it running on your own computer
+
+To serve a small product from a computer at home, it has to stay on:
+
+```sh
+enclave server                          # once: finish the setup in the console, then stop it with Ctrl+C
+enclave server install --keep-awake     # runs in the background, starts at login, and keeps the computer awake
+enclave server uninstall                # stops that; the data stays
+```
+
+- Docker must start by itself too: Docker Desktop's **Start when you sign in**, or `brew services start colima`.
+- Keep the power plugged in and a laptop's lid open: a closed lid sleeps whatever the setting. After a restart, log in once.
+- To reach it from the internet, use a relay or a tunnel (§15). Set up backups outside the computer (§18.5).
+- The log is `server.log` in the data folder on a Mac, and `journalctl --user -u enclave-server` on Linux.
+
 ## Version history
 
 | Version | Date | Author | Summary of changes |
@@ -1453,3 +1692,5 @@ There's one standby at a time. Automatic takeover is off by default, because a c
 | v7 | 2026-10-25 | Soupler | §1a install without building (Homebrew, the install script, the server image); §8.9 the OpenTofu plug-in from a release; §10.3 updating an installed program (ADR-054) |
 | v8 | 2026-10-26 | Soupler | §17 functions, deploy on push and previews, database TLS, other computers and setup scripts, volume backups, event alerts, the standby; §14 rows for their details (L2-016) |
 | v9 | 2026-10-27 | Soupler | §8.9: the OpenTofu plug-in example names release 0.10.0 |
+| v10 | 2026-12-25 | Soupler | §18 move a product here: PostgreSQL 15, durable caches, private images, a command before each deploy, files that stay in S3, control-plane backup and restore, environments in one file: up, stop, copy and switch; §14 rows for them (L2-017) |
+| v11 | 2026-12-26 | Soupler | §18.6 one variable per environment; §18.8 the first day and dumps of a stopped environment; §18.10 keep it running on your own computer |

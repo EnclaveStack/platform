@@ -149,17 +149,18 @@ func Relay(tunnelID, machineID, edgeAddr string, httpPort, httpsPort int) engine
 }
 
 // RelayConfig is the relay's HAProxy configuration: two TCP frontends and their backends, health-checked
-// every 2 s; one good check brings a listener back, so a relay that started first serves within seconds.
+// every 2 s, and every 500 ms while down: the relay closes visitors' connections until a check passes, so
+// this is how long the public domains stay away after the home connection is back.
 func RelayConfig(edgeAddr string, httpPort, httpsPort int) []byte {
 	var b strings.Builder
-	b.WriteString("global\n  maxconn 4096\n\ndefaults\n  mode tcp\n  timeout connect 5s\n  timeout client 1h\n  timeout server 1h\n\n")
+	b.WriteString("global\n  maxconn 4096\n\ndefaults\n  mode tcp\n  timeout connect 5s\n  timeout client 1h\n  timeout server 1h\n  timeout check 1s\n\n")
 	for _, p := range []struct {
 		name     string
 		listen   int
 		upstream int
 	}{{"http", RelayHTTPPort, httpPort}, {"https", RelayHTTPSPort, httpsPort}} {
 		fmt.Fprintf(&b, "frontend %s\n  bind :%d\n  default_backend edge_%s\n\n", p.name, p.listen, p.name)
-		fmt.Fprintf(&b, "backend edge_%s\n  server edge %s send-proxy-v2 check inter 2s rise 1 fall 3\n\n", p.name, net.JoinHostPort(edgeAddr, strconv.Itoa(p.upstream)))
+		fmt.Fprintf(&b, "backend edge_%s\n  server edge %s send-proxy-v2 check inter 2s downinter 500ms rise 1 fall 3\n\n", p.name, net.JoinHostPort(edgeAddr, strconv.Itoa(p.upstream)))
 	}
 	return []byte(b.String())
 }

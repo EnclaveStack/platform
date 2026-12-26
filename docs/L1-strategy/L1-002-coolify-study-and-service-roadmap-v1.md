@@ -6,9 +6,9 @@
 | Document ID | L1-002-coolify-study-and-service-roadmap-v1 |
 | Layer | L1 — Vision & Strategy |
 | Status | Draft |
-| Version | v13 |
+| Version | v14 |
 | Created | 2026-10-20 |
-| Last Updated | 2026-10-26 |
+| Last Updated | 2026-12-26 |
 | Owner | Soupler |
 | Reviewers | Soupler |
 | Copyright | © 2026 Soupler |
@@ -44,7 +44,7 @@ Study basis: `coollabsio/coolify` at commit `2ade696` (2026-10-20), read locally
 
 | # | Coolify subsystem (where it lives) | What it does | What EnclaveStack does with the idea |
 |---|---|---|---|
-| 3.1 | One-click service templates (`templates/compose`, 386 files) | Each template is a Compose file plus metadata: category, tags, port, logo, docs link. "Magic" variables such as `SERVICE_PASSWORD_<NAME>`, `SERVICE_USER_<NAME>`, `SERVICE_BASE64_64_<NAME>` and `SERVICE_URL_<NAME>_<PORT>` generate secrets and URLs on install. The largest categories are productivity (79), media, devtools, AI, CMS and monitoring. | **Catalogue** kind: our own format, where each entry composes EnclaveStack resources (app + database + cache + bucket + secrets) instead of raw Compose. Generated secrets become EnclaveStack `secret` resources, so the console, CLI and OpenTofu see them. We write entries ourselves, starting with the services Galiaraa and typical teams need. |
+| 3.1 | One-click service templates (`templates/compose`, 386 files) | Each template is a Compose file plus metadata: category, tags, port, logo, docs link. "Magic" variables such as `SERVICE_PASSWORD_<NAME>`, `SERVICE_USER_<NAME>`, `SERVICE_BASE64_64_<NAME>` and `SERVICE_URL_<NAME>_<PORT>` generate secrets and URLs on install. The largest categories are productivity (79), media, devtools, AI, CMS and monitoring. | **Catalogue** kind: our own format, where each entry composes EnclaveStack resources (app + database + cache + bucket + secrets) instead of raw Compose. Generated secrets become EnclaveStack `secret` resources, so the console, CLI and OpenTofu see them. We write entries ourselves, starting with the services typical teams need. |
 | 3.2 | Deployment pipeline (`ApplicationDeploymentJob`, ~6,100 lines) | Build packs: prebuilt image, Dockerfile, Compose, Nixpacks, Railpack and static. Git clone, build-time vs run-time variables, pushing images to a registry and preview deployments per pull request. A config snapshot and diff decides whether a rebuild is needed. | **Build from source**: Git or Dockerfile builds with BuildKit, our own build-time/run-time variable split, skipping the build when the commit and config are unchanged, and preview environments later. Keeps the image-only path we already have. |
 | 3.3 | Rolling update + health check (`rolling_update`, `health_check`) | Starts the new container and waits for its start period. It then polls Docker's health status until the retries run out. Only when the new container is healthy does it stop the old one. If the app maps host ports, it stops the old container first instead. | **Zero-downtime deploys** in the reconciler: a new revision becomes ready before the old one is removed. The proxy (3.4) makes this possible even for published apps, because traffic goes through the proxy rather than a host port. |
 | 3.4 | Reverse proxy (`bootstrap/helpers/proxy.php`, `docker.php` label generators) | One Traefik (or Caddy) container per server. Each app's domains become container labels. Let's Encrypt certificates are issued through ACME, can be force-redirected to HTTPS, and can be backed up and restored. A DNS check runs before issuing. | **Domains + HTTPS** (v0.3): one managed edge proxy. A `domain` resource maps a hostname to an app port, with automatic certificates. The proxy is driven from our reconciler, not from labels. |
@@ -64,7 +64,7 @@ Study basis: `coollabsio/coolify` at commit `2ade696` (2026-10-20), read locally
 
 ## 4 · Service roadmap towards AWS and GCP coverage
 
-Each phase adds resource kinds that work in all three surfaces (console, CLI, OpenTofu) before the phase is done. The order follows what Galiaraa needs to run on EnclaveStack, then what most teams need.
+Each phase adds resource kinds that work in all three surfaces (console, CLI, OpenTofu) before the phase is done. The order follows what a real product needs to run on EnclaveStack, then what most teams need.
 
 | Phase | EnclaveStack kind | AWS | GCP | Builds on |
 |---|---|---|---|---|
@@ -95,11 +95,14 @@ Each phase adds resource kinds that work in all three surfaces (console, CLI, Op
 | **v0.8: many machines** (released in 0.9.0) | machine (agent over mutual TLS), placement, migration | Regions/AZs (conceptually) | Zones | 3.9 + ADR on the agent protocol |
 | | catalogue (one-click stacks) | AWS Marketplace / Quick Starts | Marketplace | 3.1 |
 | **v0.9: reach it from anywhere** (released in 0.9.0) | tunnel, the way in chosen from the catalogue (quick link, Tailscale, ngrok, custom, Cloudflare, relay on the user's own server), public domains, a gate (sign-in or password), edge machines | CloudFront + ALB in front of a private VPC, Verified Access | Cloud Load Balancing + Identity-Aware Proxy | 3.14; domains (v0.3), zones (v0.4), machines and the mesh (v0.8) (`L2-014`) |
-| **v0.10: close the roadmap** (specified) | function (container image run per event: schedule, queue message, topic message, new object, HTTP call) | Lambda, EventBridge triggers | Cloud Functions / Cloud Run functions | jobs (v0.3), queues and topics (v0.6), transcoder watching (v0.6) (`L2-016`) |
+| **v0.10: close the roadmap** (released in 0.10.0) | function (container image run per event: schedule, queue message, topic message, new object, HTTP call) | Lambda, EventBridge triggers | Cloud Functions / Cloud Run functions | jobs (v0.3), queues and topics (v0.6), transcoder watching (v0.6) (`L2-016`) |
 | | preview environments per pull request, deploy on push | Amplify previews, CodePipeline | Cloud Build triggers | builds from Git (3.2), domains, tunnels (v0.9) |
 | | standby control plane with failover | Multi-AZ control plane | Regional control plane | machines (v0.8) |
 | | database TLS, setup script, reachable from other computers; volume backups; notifications on events | RDS TLS and parameter groups, AWS Backup for EFS, EventBridge → SNS | Cloud SQL SSL, Backup for GKE volumes, Eventarc | databases (v0.2), backups (v0.3), channels (v0.7) |
 | | connections: Neon, Firebase, Auth0, Clerk, Sentry | — | — | connections (`L2-015`) |
+| **v0.11: bring a product from another cloud** (built) | environments in one app file: up, stop, copy and switch | Multi-account environments, RDS snapshot copies, Blue/Green | Projects per environment, Database Migration Service | projects (v0.7), backups (v0.3) (`L2-017`) |
+| | durable caches, private images (Amazon ECR included), a command before each deploy, buckets that stay at another provider, an encrypted backup of EnclaveStack itself, dumps to and from other databases | MemoryDB, ECR, ECS one-off tasks, S3, AWS Backup | Memorystore, Artifact Registry, Cloud Run jobs | caches and buckets (v0.2), backups (v0.3) |
+| | the server as a service that keeps its computer awake | — | — | — |
 
 The catalogue (3.1) does not depend on later phases. It can start as soon as v0.3 lands, because entries only compose kinds that already exist.
 
@@ -119,6 +122,8 @@ The catalogue (3.1) does not depend on later phases. It can start as soon as v0.
 - **v0.8 is built** (2026-10-22) on every surface and tested with two machines, the second a Docker-in-Docker agent (`L2-010` §5). It was specified the same day: the whole row in `L2-010`, plus `L2-001` CON-54 – CON-60, `L2-002` CLI-46 – CLI-52 and `L2-003` TF-42 – TF-47; `L3-003` ADR-042 – ADR-048 and `L3-004` DAR-034 – DAR-039. Networks span machines over WireGuard (spiked on Docker Desktop with a Docker-in-Docker second engine), apps without data restart elsewhere when a machine goes offline, and the catalogue has built-in and own templates installed as stacks, all chosen with the owner. The control plane stays on one machine.
 - **0.9.0 is released** (2026-10-25): the first published release carries everything from v0.3 to v0.9, public access and connections included (ADR-054). It installs with Homebrew, a script or a container image, with no Go or Node needed. Until 1.0 a release may still change the API, the CLI or the provider.
 - **v0.10 is specified** (2026-10-26): `L2-016` closes what the roadmap still left open: functions, preview environments, a standby control plane, database TLS, setup scripts and access from other computers, volume backups, notifications on events and five more connections. Chosen with the owner: a function is a container image (not code plus a runtime), the control plane gets a standby with failover (not a consensus cluster), previews start from Git webhooks and the CLI, and the connections are Neon, Firebase, Auth0, Clerk and Sentry.
+- **0.10.0 is released** (2026-10-27) with everything in `L2-016`.
+- **v0.11 is built** (2026-12-26), unreleased: `L2-017`, `L3-003` ADR-061 – ADR-067 and `L3-004` DAR-047 – DAR-048. It came from planning the move of a real product off AWS: 13 services, one database, a cache used as a queue, and files that stay in S3. Two uses decided its shape: a stage that is a true copy of production, and a small product served from a computer at home through a relay.
 
 ## Version history
 
@@ -137,3 +142,4 @@ The catalogue (3.1) does not depend on later phases. It can start as soon as v0.
 | v11 | 2026-10-22 | Soupler | v0.8 built |
 | v12 | 2026-10-24 | Soupler | v0.9 specified: public access (`L2-014`): tunnels, public domains, the gate, edge machines |
 | v13 | 2026-10-26 | Soupler | v0.3 – v0.9 marked released in 0.9.0; function moved to v0.10; v0.10 specified (`L2-016`) |
+| v14 | 2026-12-26 | Soupler | v0.10 released; v0.11 (portable environments, `L2-017`) built |

@@ -33,7 +33,7 @@ func (d *Driver) StartJob(ctx context.Context, run engine.JobRun) error {
 		return err
 	}
 	if c == nil {
-		if err := d.ensureImage(ctx, run.Image, false); err != nil {
+		if err := d.ensurePrivateImage(ctx, run.Image, false, run.Registry); err != nil {
 			return err
 		}
 		env := make([]string, 0, len(run.Env))

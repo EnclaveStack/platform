@@ -236,13 +236,28 @@ func TestEdgeMachine(t *testing.T) {
 		return err == nil && d.Status.Phase == api.PhaseReady && d.Outputs["certificateState"] == "issued"
 	})
 
+	// Registered last, so it runs before anything is removed: what each hop saw when a visitor's request failed.
+	t.Cleanup(func() {
+		if !t.Failed() {
+			return
+		}
+		out, _ := exec.Command("docker", "logs", "--timestamps", "--tail", "40", "es-system-edge").CombinedOutput()
+		t.Logf("%s: edge proxy log:\n%s", time.Now().UTC().Format(time.RFC3339Nano), out)
+		out, _ = exec.Command("docker", "exec", edge, "sh", "-c", "for c in $(docker ps -q --filter name=es-relay-); do docker logs --timestamps --tail 40 $c 2>&1; done").CombinedOutput()
+		t.Logf("relay log:\n%s", out)
+	})
+
 	// A visitor on another network reaches the app at the edge machine's address, over HTTPS with Pebble's
 	// certificate; the app sees the visitor's address, carried by PROXY protocol (EDG-04).
 	visit := func(args ...string) string {
 		t.Helper()
-		out, _ := exec.Command("docker", append([]string{"run", "--rm", "--network", "bridge", curlImage, "-sk", "-v", "--max-time", "10",
-			"--resolve", host + ":443:" + edgeIP, "--resolve", host + ":80:" + edgeIP}, args...)...).CombinedOutput()
-		return string(out)
+		// Headers (stderr) and the page (stdout) apart: in one buffer the page can land inside a header line.
+		var page, headers strings.Builder
+		cmd := exec.Command("docker", append([]string{"run", "--rm", "--network", "bridge", curlImage, "-sk", "-v", "--max-time", "10",
+			"--resolve", host + ":443:" + edgeIP, "--resolve", host + ":80:" + edgeIP}, args...)...)
+		cmd.Stdout, cmd.Stderr = &page, &headers
+		_ = cmd.Run()
+		return headers.String() + page.String()
 	}
 	var page string
 	until(t, time.Minute, "the visitor's page", func() bool {
@@ -256,9 +271,10 @@ func TestEdgeMachine(t *testing.T) {
 	if visitor == nil || !strings.HasPrefix(visitor[1], strings.TrimSuffix(gw, ".1")) || visitor[1] == gw {
 		t.Errorf("the app didn't see the visitor's own address: %v\n%s", visitor, tail(page, 30))
 	}
-	if out := visit("http://" + host + "/x"); !strings.Contains(out, "< HTTP/1.1 308") {
-		t.Errorf("plain HTTP isn't sent to HTTPS:\n%s", tail(out, 20))
-	}
+	// The relay checks its two ports separately, so 80 can come back a moment after 443.
+	until(t, 5*time.Second, "plain HTTP sent to HTTPS", func() bool {
+		return strings.Contains(visit("http://"+host+"/x"), "< HTTP/1.1 308")
+	})
 	if out := visit("-H", "Host: other.example.test", "http://"+edgeIP+"/"); !strings.Contains(out, "< HTTP/1.1 404") {
 		t.Errorf("another hostname through the relay:\n%s", tail(out, 20))
 	}

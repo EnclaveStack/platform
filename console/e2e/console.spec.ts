@@ -613,6 +613,28 @@ test('projects keep names apart; the switcher scopes lists and creates (CON-45)'
   await page.getByRole('option', { name: 'All projects', exact: true }).click();
 });
 
+test('a project is paused, marked live, stopped and started (CON-94)', async () => {
+  await sidebar().getByRole('link', { name: 'Projects' }).click();
+  const row = page.getByRole('row').filter({ has: page.getByText('shop', { exact: true }) });
+  await expect(row.getByText('Running')).toBeVisible();
+  await page.getByRole('button', { name: 'Pause shop' }).click();
+  await page.getByRole('alertdialog', { name: 'Pause shop?' }).getByRole('button', { name: 'Pause project' }).click();
+  await expect(row.getByText('Paused')).toBeVisible({ timeout: 20_000 });
+  await row.getByRole('button', { name: 'Edit' }).click();
+  const drawer = page.getByRole('dialog', { name: 'Edit shop' });
+  await drawer.getByRole('checkbox', { name: /^Live/ }).check();
+  await drawer.getByRole('button', { name: 'Save' }).click();
+  await expect(row.getByText('Live', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Stop shop' }).click();
+  const ask = page.getByRole('alertdialog', { name: 'Stop shop?' });
+  await expect(ask.getByText(/This is the live project/)).toBeVisible();
+  await ask.getByRole('button', { name: 'Stop project' }).click();
+  await expect(row.getByText('Stopped')).toBeVisible({ timeout: 20_000 });
+  if (process.env.ES_E2E_SHOTS) await page.screenshot({ path: `${process.env.ES_E2E_SHOTS}/projects.png` });
+  await page.getByRole('button', { name: 'Start shop' }).click();
+  await expect(row.getByText('Running')).toBeVisible({ timeout: 20_000 });
+});
+
 test('monitoring: metrics of an app, the machine dashboard, a channel and an alert (CON-49 – CON-51)', async () => {
   await sidebar().getByRole('link', { name: /^Apps/ }).click();
   await page.getByRole('link', { name: /web/ }).click();

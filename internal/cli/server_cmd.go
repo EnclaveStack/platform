@@ -23,6 +23,7 @@ func (a *app) serverCmd() *cobra.Command {
 		RunE:  func(cmd *cobra.Command, _ []string) error { return a.serve(cmd, cfg, logFormat, setupCodeFile) },
 	}
 	a.serverFlags(cmd, &cfg, &logFormat, &setupCodeFile)
+	cmd.AddCommand(a.serverRestoreCmd(), a.serverInstallCmd(), a.serverUninstallCmd())
 	return cmd
 }
 
@@ -48,6 +49,12 @@ func (a *app) serve(cmd *cobra.Command, cfg server.Config, logFormat, setupCodeF
 	running, err := server.Start(cmd.Context(), cfg, a.io.Err)
 	if err != nil {
 		return err
+	}
+	if awake, _ := cmd.Flags().GetBool("keep-awake"); awake {
+		if err := keepAwake(cmd.Context()); err != nil {
+			_ = running.Stop()
+			return err
+		}
 	}
 	// The banner goes to stdout, not the log stream: the setup code must never be logged (L3-006).
 	fmt.Fprintf(a.io.Out, "EnclaveStack %s\nConsole: %s\n", version.Version, running.URL)
@@ -96,6 +103,7 @@ func (a *app) serverFlags(cmd *cobra.Command, cfg *server.Config, logFormat, set
 	f.DurationVar(&cfg.RescheduleAfter, "reschedule-after", 0, "how long a machine is offline before its apps start elsewhere (default 60s)")
 	f.StringVar(&cfg.TunnelAddress, "tunnel-address", "", "where other machines reach this one's tunnel (default: none: they learn it from its traffic, which works behind NAT)")
 	f.IntVar(&cfg.TunnelPort, "tunnel-port", api.TunnelPortDefault, "the UDP port of the tunnel between machines")
+	f.Bool("keep-awake", false, "keep this computer from going to sleep while the server runs; closing a laptop's lid still does")
 	f.StringVar(&cfg.TelegramAPI, "telegram-api", "", "Telegram Bot API base URL for alert channels (default https://api.telegram.org)")
 	f.StringVar(&cfg.GateListen, "gate-listen", "", "where the gate in front of public apps listens (default: the address this machine's containers reach it at, port 7172); never reachable from outside the machine")
 	f.StringVar(&cfg.CloudflareAPI, "cloudflare-api", "", "Cloudflare API base URL for tunnels (default https://api.cloudflare.com/client/v4)")

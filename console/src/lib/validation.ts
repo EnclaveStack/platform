@@ -1,5 +1,5 @@
 import { RULES } from '../api/generated';
-import type { Placed, StackSpec, AlertSpec, ChannelSpec, DashboardSpec, LogExportSpec, SecretStoreSpec, AppSpec, BackupSpec, BucketGrant, CacheSpec, CDNSpec, DatabaseSpec, DomainSpec, EmailSpec, FirewallRule, FirewallSpec, GitSource, HealthCheck, FunctionSpec, JobSpec, Kind, LoadBalancerSpec, NetworkSpec, QueueSpec, RecordSpec, SearchSpec, SecretSpec, SnapshotSpec, TopicSpec, TranscoderSpec, TunnelSpec, Gate, CloudflareAccess, VMSpec, VolumeMount, VolumeSpec, ZoneSpec } from '../api/types';
+import type { Placed, StackSpec, AlertSpec, ChannelSpec, DashboardSpec, LogExportSpec, SecretStoreSpec, AppSpec, BackupSpec, BeforeDeploy, BucketGrant, BucketSpec, CacheSpec, CDNSpec, DatabaseSpec, DomainSpec, EmailSpec, FirewallRule, FirewallSpec, GitSource, HealthCheck, FunctionSpec, JobSpec, Kind, LoadBalancerSpec, NetworkSpec, QueueSpec, RecordSpec, S3Destination, SearchSpec, SecretSpec, SnapshotSpec, TopicSpec, TranscoderSpec, TunnelSpec, Gate, CloudflareAccess, VMSpec, VolumeMount, VolumeSpec, ZoneSpec } from '../api/types';
 import { validateAlert, validateChannel, validateDashboard, validateLogExport, validateSecretSource, validateSecretStore } from './operate';
 import { parseCron } from './schedule';
 
@@ -52,7 +52,24 @@ export function validateApp(s: AppSpec): FieldErrors {
   const replicas = s.replicas ?? RULES.replicasDefault;
   if (!inRange(replicas, RULES.replicasMin, RULES.replicasMax)) e['spec.replicas'] = `Use ${RULES.replicasMin}–${RULES.replicasMax} replicas.`;
   else if (replicas > 1 && s.publish) e['spec.replicas'] = 'An app that publishes a host port runs one replica. Use a load balancer or a domain to serve several.';
-  return { ...e, ...validateMounts(s.volumes), ...validateBucketAccess(s.bucketAccess, s.env, s.secretEnv), ...validatePreviews(s) };
+  if (s.imageCredentialsSecret && s.source && !s.beforeDeploy?.image) e['spec.imageCredentialsSecret'] = 'An app built from Git pulls no image of its own. Remove the image credentials.';
+  else Object.assign(e, validateImageCredentials(s.imageCredentialsSecret));
+  return { ...e, ...validateBeforeDeploy(s.beforeDeploy), ...validateMounts(s.volumes), ...validateBucketAccess(s.bucketAccess, s.env, s.secretEnv), ...validatePreviews(s) };
+}
+
+const validateImageCredentials = (name?: string): FieldErrors => (name && validateName(name) ? { 'spec.imageCredentialsSecret': 'Name an existing secret.' } : {});
+
+/** The same rules as pkg/api validateBeforeDeploy, with the server's default applied first (L3-002 §19.3). */
+export function validateBeforeDeploy(b?: BeforeDeploy): FieldErrors {
+  const e: FieldErrors = {};
+  if (!b) return e;
+  if (!b.command.length) e['spec.beforeDeploy.command'] = 'Enter the command to run before each deploy.';
+  else if (b.command.length > RULES.commandMaxItems) e['spec.beforeDeploy.command'] = 'Use at most 32 command arguments.';
+  else if (b.command.some((c) => utf8Length(c) > RULES.commandItemMax)) e['spec.beforeDeploy.command'] = 'Each argument can be at most 1024 characters.';
+  if (!inRange(b.timeoutSeconds ?? RULES.beforeDeployTimeoutDefault, RULES.beforeDeployTimeoutMin, RULES.beforeDeployTimeoutMax))
+    e['spec.beforeDeploy.timeoutSeconds'] = `Use ${RULES.beforeDeployTimeoutMin}–${RULES.beforeDeployTimeoutMax} seconds.`;
+  if (b.image && (b.image.length > RULES.imageMax || !imagePattern.test(b.image))) e['spec.beforeDeploy.image'] = 'Use an image reference like nginx:1.27 or ghcr.io/acme/api:1.4.';
+  return e;
 }
 
 /** The same rules as pkg/api validatePreviews, with the server's defaults applied first (L2-016 PRV-01, PRV-03). */
@@ -160,6 +177,7 @@ export function validateCache(s: CacheSpec): FieldErrors {
   const mem = s.maxMemoryMiB ?? RULES.cacheMemoryDefault;
   const e = validatePlacement(s.network, s.subnet);
   if (mem < RULES.cacheMemoryMin || mem > RULES.cacheMemoryMax) e['spec.maxMemoryMiB'] = `Use ${RULES.cacheMemoryMin}–${RULES.cacheMemoryMax} MiB.`;
+  if (s.mode !== undefined && !(RULES.cacheModes as readonly string[]).includes(s.mode)) e['spec.mode'] = 'Choose cache or durable.';
   return e;
 }
 
@@ -337,6 +355,8 @@ export function validateJob(s: JobSpec): FieldErrors {
   if (mem < RULES.appMemoryMin || mem > RULES.appMemoryMax) e['spec.memoryMiB'] = `Use ${RULES.appMemoryMin}–${RULES.appMemoryMax} MiB.`;
   const envErrors = validateApp({ image: 'x', env: s.env, secretEnv: s.secretEnv });
   for (const [k, v] of Object.entries(envErrors)) if (k.startsWith('spec.env') || k.startsWith('spec.secretEnv')) e[k] = v;
+  if (s.app && s.imageCredentialsSecret) e['spec.imageCredentialsSecret'] = "A job that runs as an app uses the app's image credentials.";
+  else Object.assign(e, validateImageCredentials(s.imageCredentialsSecret));
   if (s.app && s.network) e['spec.network'] = "A job that runs with an app's image runs in that app's network.";
   else Object.assign(e, validatePlacement(s.network, s.subnet));
   if (s.app && (s.bucketAccess ?? []).length) e['spec.bucketAccess'] = "A job that runs as an app uses the app's bucket access.";
@@ -347,6 +367,7 @@ export function validateJob(s: JobSpec): FieldErrors {
 /** The same rules as pkg/api validateFunction, with the server's defaults applied first (L2-016 FN-01, FN-02). */
 export function validateFunction(s: FunctionSpec): FieldErrors {
   const e: FieldErrors = {};
+  Object.assign(e, validateImageCredentials(s.imageCredentialsSecret));
   const image = validateApp({ image: s.image, command: s.command, env: s.env, secretEnv: s.secretEnv });
   for (const [k, v] of Object.entries(image)) if (k === 'spec.image' || k.startsWith('spec.env') || k.startsWith('spec.secretEnv')) e[k] = v;
   for (const [k, field] of [...Object.keys(s.env ?? {}).map((k) => [k, `spec.env.${k}`]), ...Object.keys(s.secretEnv ?? {}).map((k) => [k, `spec.secretEnv.${k}`])]) {
@@ -406,16 +427,16 @@ const s3BucketPattern = new RegExp(RULES.s3BucketPattern);
 export function validateBackup(s: BackupSpec): FieldErrors {
   const e: FieldErrors = {};
   const src = s.source ?? {};
-  if ([src.database, src.cache, src.volume].filter(Boolean).length !== 1) e['spec.source'] = 'Back up one database, one cache or one volume.';
-  else if (validateName(src.database ?? src.cache ?? src.volume ?? '')) e['spec.source'] = 'Name an existing database, cache or volume.';
+  if ([src.database, src.cache, src.volume, src.controlPlane].filter(Boolean).length !== 1) e['spec.source'] = 'Back up one database, one cache, one volume or this control plane.';
+  else if (!src.controlPlane && validateName(src.database ?? src.cache ?? src.volume ?? '')) e['spec.source'] = 'Name an existing database, cache or volume.';
   const d = s.destination ?? {};
   if (Boolean(d.bucket) === Boolean(d.s3)) e['spec.destination'] = 'Store backups in one EnclaveStack bucket or one external S3 bucket.';
   else if (d.bucket && validateName(d.bucket)) e['spec.destination.bucket'] = 'Name an existing bucket.';
   else if (d.s3) {
-    if (!validEndpoint(d.s3.endpoint)) e['spec.destination.s3.endpoint'] = 'Use an https:// endpoint like https://s3.eu-central-1.amazonaws.com (http only for localhost).';
-    if (!s3BucketPattern.test(d.s3.bucket ?? '')) e['spec.destination.s3.bucket'] = 'Use an S3 bucket name: 3–63 lowercase letters, digits, dots or hyphens.';
-    if (validateName(d.s3.credentialsSecret ?? '')) e['spec.destination.s3.credentialsSecret'] = 'Name the secret holding {"accessKey","secretKey"}.';
+    Object.assign(e, validateS3(d.s3, 'spec.destination.s3'));
   }
+  if (!s.encryptionSecret && src.controlPlane) e['spec.encryptionSecret'] = "A control plane's backup holds every secret, so it is always encrypted. Name the secret holding its passphrase.";
+  else if (s.encryptionSecret && validateName(s.encryptionSecret)) e['spec.encryptionSecret'] = 'Name an existing secret holding the passphrase.';
   const prefix = s.prefix ?? RULES.backupPrefixDefault;
   if (!prefixPattern.test(prefix) || prefix.includes('..') || prefix.includes('//')) e['spec.prefix'] = 'Use lowercase letters, digits, /, _ or -, up to 100 characters.';
   if (s.timeZone && !validTimeZone(s.timeZone)) e['spec.timeZone'] = 'Use an IANA time zone like Asia/Kolkata or Europe/Berlin.';
@@ -430,7 +451,16 @@ export function validateBackup(s: BackupSpec): FieldErrors {
   return e;
 }
 
-/** https, or http for localhost only; no path (pkg/api validateBackup). */
+/** S3 outside EnclaveStack (pkg/api validateS3). */
+function validateS3(d: S3Destination, field: string): FieldErrors {
+  const e: FieldErrors = {};
+  if (!validEndpoint(d.endpoint)) e[`${field}.endpoint`] = 'Use an https:// endpoint like https://s3.eu-central-1.amazonaws.com (http only for localhost).';
+  if (!s3BucketPattern.test(d.bucket ?? '')) e[`${field}.bucket`] = 'Use an S3 bucket name: 3–63 lowercase letters, digits, dots or hyphens.';
+  if (validateName(d.credentialsSecret ?? '')) e[`${field}.credentialsSecret`] = 'Name the secret holding {"accessKey","secretKey"}.';
+  return e;
+}
+
+/** https, or http for localhost only; no path (pkg/api validateS3). */
 function validEndpoint(raw: string | undefined): boolean {
   try {
     const u = new URL(raw ?? '');
@@ -619,8 +649,10 @@ export function validateRecord(s: RecordSpec): FieldErrors {
 }
 
 /** Buckets have no field that can be invalid (versioning is a boolean). */
-export function validateBucket(): FieldErrors {
-  return {};
+export function validateBucket(s: BucketSpec): FieldErrors {
+  if (!s.external) return {};
+  return { ...validateS3(s.external, 'spec.external'),
+    ...(s.versioning ? { 'spec.versioning': 'Versioning of a bucket outside EnclaveStack is set where the bucket lives.' } : {}) };
 }
 
 export function validateSpec(kind: Kind, spec: unknown): FieldErrors {
@@ -670,7 +702,7 @@ function validateKind(kind: Kind, spec: unknown): FieldErrors {
     case 'cache':
       return validateCache(spec as CacheSpec);
     case 'bucket':
-      return validateBucket();
+      return validateBucket(spec as BucketSpec);
     case 'secret':
       return validateSecret(spec as SecretSpec);
     case 'domain':

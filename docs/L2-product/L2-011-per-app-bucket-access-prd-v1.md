@@ -19,7 +19,7 @@
 
 Today every bucket in a project is reached with one shared key (`objectstore-credentials`): any app given that key can read and write every bucket in the project. AWS answers "which app may touch which data" with IAM roles for each service (an ECS task role that may read one bucket). This PRD gives EnclaveStack the useful core of that, without IAM's policy language: **an app or a job says which buckets it needs and whether it reads them or also writes them, and gets keys of its own that reach exactly that.**
 
-It came from running a real product (Galiaraa, `L5-004` context) on EnclaveStack: its video service may write the media bucket and nothing else; its user service may only read it. With one key per project that can't be expressed.
+It came from running a real product on EnclaveStack: its video service may write the media bucket and nothing else; its user service may only read it. With one key per project that can't be expressed.
 
 Builds on `L2-005` (apps, jobs), `L2-004` (lifecycle and `RESOURCE_IN_USE`), `L2-009` (projects and the shared key, ADR-035), `L2-010` (machines). Engineering: `L3-002` §12, `L3-003` ADR-049, `L3-006` §11.
 

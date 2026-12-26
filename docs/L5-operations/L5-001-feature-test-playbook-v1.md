@@ -6,9 +6,9 @@
 | Document ID | L5-001-feature-test-playbook-v1 |
 | Layer | L5 — Operations & GTM |
 | Status | Draft |
-| Version | v33 |
+| Version | v35 |
 | Created | 2026-10-20 |
-| Last Updated | 2026-10-26 |
+| Last Updated | 2026-12-26 |
 | Owner | Soupler |
 | Reviewers | Soupler |
 | Copyright | © 2026 Soupler |
@@ -624,6 +624,65 @@ Run the live checks with a phone on **mobile data** (not the home Wi-Fi), so the
 
 The console runs against the in-memory mock with `VITE_ENCLAVE_API=mock pnpm dev`: demo admin `admin@enclave.local` / `enclave-demo`; `/apps?first-run` walks setup with code `DEMO-SETU-PCOD`; names starting `fail-` fail on purpose so Retry can be tried.
 
+## 2l · Portable environments walk-throughs (`L2-017`)
+
+### Feature: Durable caches — L2-017 RED-01 – RED-03, CON-89, CLI-65, TF-59
+- **Golden path**: `enclave cache create events --mode durable --max-memory 64 --wait`. With `redis-cli` on its address:
+  - `CONFIG GET maxmemory-policy` → `noeviction`.
+  - `docker exec es-cache-events redis-cli SET first 1`, then `docker exec es-cache-events redis-benchmark -t set -d 65536 -r 100000 -n 3000` (more than fits) → `OOM command not allowed`; `GET first` → `1`.
+  - `enclave cache update events --mode cache --wait` → the same port, `GET first` still `1`, and the policy is `allkeys-lru`.
+- **Error paths**: `--mode lasting` → `422` on `spec.mode`.
+- **Automated**: `pkg/api` (`TestCacheMode`), `internal/engine/docker` (`TestCacheModesOnRedis`, needs Docker), `internal/cli`, `internal/provider`, console.
+
+### Feature: Private images — L2-017 REG-01 – REG-06, CON-90, CLI-66, TF-60
+- **Golden path (any registry)**: a private image on GitHub, and a secret `ghcr` holding `{"username":"…","password":"<token with read:packages>"}`. `enclave app create api --image ghcr.io/<owner>/<image>:<tag> --image-credentials ghcr --wait` → ready.
+- **Golden path (ECR)**: a secret `ecr` holding `{"accessKey":"…","secretKey":"…"}` of an IAM user that may only read ECR, and an image on `<account>.dkr.ecr.<region>.amazonaws.com` → ready. Redeploy it after 12 hours → still pulls.
+- **Error paths**:
+  - No credentials → failed with the registry's refusal; an app that already served keeps serving.
+  - A wrong password → failed, naming the secret.
+  - AWS keys with an image on `ghcr.io` → failed: only for Amazon ECR images.
+  - Deleting the secret while the app names it → `409 RESOURCE_IN_USE`.
+- **Automated**: `internal/registry`, `pkg/api` (`TestImageCredentials`), `internal/reconciler` (`TestImageCredentialsReachTheEngine`), `internal/agent` (`TestEnsureInputCrossesWhole`), `internal/engine/docker` (`TestPrivateRegistryPull`, needs Docker), `internal/cli`, `internal/provider`, console.
+
+### Feature: Before deploy — L2-017 BFD-01 – BFD-06, CON-91, CLI-67, TF-61
+- **Golden path**: an app from `nginx:1.27-alpine` on port 80 with `--before-deploy echo --before-deploy migrated` (one flag per argument) → ready; its events show `before_deploy_started`, then `before_deploy_succeeded`, before `revision_started`.
+- **Failure**: update it with `--before-deploy sh --before-deploy -c --before-deploy 'echo no such table; exit 3'` → failed: exit code 3, `no such table`, and `Revision 1 is still serving`. The app still answers.
+- **Restart**: `enclave app restart` → no new `before_deploy_started` event.
+- **Timeout**: `--before-deploy sleep --before-deploy 60 --before-deploy-timeout 2s` → failed after 2 s.
+- **Previews**: a preview of an app with a before-deploy command has none.
+- **Automated**: `pkg/api` (`TestBeforeDeploy`), `internal/reconciler` (`TestAFailedBeforeDeployKeepsTheOldRevision`, `TestPreviewsFromWebhooksAndByHand`), `internal/engine/docker` (`TestBeforeDeploy`, needs Docker), `internal/cli`, `internal/provider`, console.
+
+### Feature: Control-plane backup and restore — L2-017 CPB-01 – CPB-05, CON-92, CLI-68, TF-62
+- **Setup**: an S3 bucket outside the machine, a secret with its keys, and a secret with a passphrase of 12 characters or more.
+- **Golden path**: `enclave backup create self --control-plane --encryption-secret pass --s3-endpoint … --s3-bucket … --s3-credentials … --wait`, then `enclave backup run self --wait`. The object's name ends in `.tar.gz.age` and its first line is `age-encryption.org/v1`.
+- **Restore**: stop the server. `enclave server restore --data-dir /tmp/new --s3-endpoint … --s3-bucket …` with the passphrase, then `enclave server --data-dir /tmp/new`. No setup code is asked for, the same sign-in and tokens work, and the apps start again. A database starts empty; `enclave backup restore … --replace` fills it.
+- **Error paths**: a wrong passphrase → refused, and the folder is still empty; a folder that already holds a control plane → refused; no `--encryption-secret` → `422` on `spec.encryptionSecret`; a project editor → `403`; an app naming the passphrase secret → `422 NOT_ALLOWED`; **Restore** on a run in the console isn't offered.
+- **Automated**: `internal/backup` (`crypt_test.go`), `internal/httpapi` (`controlplane_test.go`), `internal/reconciler`, `internal/cli`, `internal/provider`, console, and `tests/e2e` (`TestALostMachineComesBackFromItsBackups`, needs Docker), which deletes the machine's data and brings it back.
+
+### Feature: Outside buckets — L2-017 EXB-01 – EXB-04, CON-93, CLI-69, TF-63
+- **Golden path**: `enclave bucket create media --external-endpoint https://s3.<region>.amazonaws.com --external-bucket <name> --external-credentials aws --wait`. Upload a file in the console → it's in the bucket at AWS. An app with `--bucket media:readwrite` can list it with the AWS SDK.
+- **Delete**: `enclave bucket delete media` → the bucket and its files are still at AWS.
+- **Error paths**: a missing bucket or a wrong key → failed, naming the secret; `:read` access → `422`; an app with this bucket and a local one → `422`; a CDN from it → `422`; another endpoint or bucket name → `422 IMMUTABLE_FIELD`.
+- **Automated**: `internal/buckets`, `pkg/api`, `internal/reconciler`, `internal/cli`, `internal/provider`, console, and the e2e test above. Not yet run against AWS itself.
+
+### Feature: Environments — L2-017 ENV-01 – ENV-16, CON-94, CLI-70 – CLI-76, TF-64
+- **Setup**: two EnclaveStack servers, signed in with `enclave login --name home --server …` and `--name cloud`. One server with two projects works too, as in `examples/environments/enclave.yaml`.
+- **Up**: `enclave up prod --secrets secrets.txt`, then `enclave up stage --secrets-from prod` → it lists the changes and asks. A second `up` changes nothing. `enclave envs` shows prod as live.
+- **Copy**: put rows and files in prod, then `enclave copy prod stage` → stage has them, masked as the file says; both run.
+- **Undo**: `enclave stop`/`start` or the console's **Settings › Projects** pauses stage; **Undo the copy** on the database brings its earlier data back.
+- **Switch**: `enclave switch prod stage` → stage is live with the real data and prod is stopped (`docker ps` shows none of its containers). `enclave switch stage prod` brings new data back.
+- **Skipping**: `cache/jobs: { skip: true }` under `copy` → `enclave copy` says stage keeps its own; `--only cache/jobs` and a switch still copy it.
+- **Dumps**: `pg_dump --format=custom --no-owner --no-acl` of any PostgreSQL, `enclave stop stage`, `enclave db load main FILE --server home --project …` → stage has those rows and is still stopped. `enclave db dump main -f FILE` → `pg_restore --list FILE` reads it. A plain SQL file, or a dump that names a missing role → refused, and the earlier data is there.
+- **Error paths**: a missing secret → nothing is made; copying into the live environment → `PROJECT_LIVE`; a mask on a column that doesn't exist → the copy fails and nothing is replaced; an app that exits at once in the target → the switch goes back, and the old environment is live and runs again; a DNS record of the live environment isn't touched by another one.
+- **First data**: `up prod --not-live`, `stop prod`, `db load main old.dump` → loaded; `start prod`, `up prod` → live. Without `--not-live` the load is refused: the project is live.
+- **Automated**: `internal/httpapi` (`environments_test.go`, `copies_test.go`), `internal/copies`, `internal/cli` (`envs_cmd_test.go`, two servers), `internal/reconciler` (`TestANameFollowsTheLiveEnvironment`, `TestAPublicDomainWaitsForTheLiveMark`), `internal/engine/docker` (`copies_test.go`, needs Docker), `internal/monitor`, `internal/agent`, `internal/provider`, console, and `tests/e2e` (`TestEnvironmentsAreCopiedAndSwitched`, needs Docker).
+
+### Feature: A server that stays on — L2-017 HOM-01, HOM-02, CLI-77, CLI-78
+- **Golden path**: with a set-up server stopped, `enclave server install --keep-awake` → the console answers. `pmset -g assertions` (macOS) lists `caffeinate`. End the server's process → it is back within seconds. Log out and in → it runs. `enclave server install --keep-awake --rate-limit 50` replaces it.
+- **Remove**: `enclave server uninstall` → the console stops answering, apps keep running, `~/.enclave` is untouched, and `caffeinate` is gone.
+- **Error paths**: `install` on an empty data folder → a usage error that says to finish the setup; `uninstall` when nothing is installed → a usage error.
+- **Automated**: `internal/agent` (`TestServerService`), `internal/cli` (`TestServerInstall`, `TestKeepAwake`). launchd and systemd themselves are only checked by hand.
+
 ## Version history
 
 | Version | Date | Author | Summary of changes |
@@ -661,3 +720,5 @@ The console runs against the in-memory mock with `VITE_ENCLAVE_API=mock pnpm dev
 | v31 | 2026-10-25 | Soupler | §2i connections: the Supabase connection walk-through (L2-015) |
 | v32 | 2026-10-25 | Soupler | §2j install walk-throughs: install script, Homebrew, the server image, agent services after an upgrade, signatures (ADR-054) |
 | v33 | 2026-10-26 | Soupler | §2k v0.10 walk-throughs: functions, previews, the standby, database options, volume backups, event notifications, connections, CI networks (L2-016) |
+| v34 | 2026-12-25 | Soupler | §2l: durable caches, private images, before deploy, control-plane backup, outside buckets, environments (`L2-017`) |
+| v35 | 2026-12-26 | Soupler | §2l: one variable per environment, `--not-live`, a dump of a stopped project, the server as a service |

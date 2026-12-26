@@ -1,6 +1,6 @@
 // Package route53 is the Amazon Route 53 DNS provider (ADR-023): the REST API (2013-04-01), signed
 // with SigV4 here rather than through an SDK. A record set holds all values of a name and type; Route 53
-// stores no comments, so ownership is decided by the reconciler alone.
+// stores no comments, so the owner of a record is a TXT record beside it (ownerName).
 package route53
 
 import (
@@ -157,8 +157,36 @@ func decodeName(n string) string {
 	return strings.TrimSuffix(strings.ReplaceAll(n, `\052`, "*"), ".")
 }
 
+// ownerName is the TXT record that says which resource wrote a record, or "" for a certificate's challenge,
+// which is gone a minute later: _enclave-a.www.example.com for the A record of www.example.com.
+func ownerName(fqdn, typ string) string {
+	if strings.HasPrefix(fqdn, "_acme-challenge.") {
+		return ""
+	}
+	return "_enclave-" + strings.ToLower(typ) + "." + strings.Replace(fqdn, "*", "_wildcard", 1)
+}
+
+const ownerTTL = 300
+
 // Get implements dns.Provider.
 func (p *Provider) Get(ctx context.Context, fqdn, typ string) (*dns.Record, error) {
+	rec, err := p.get(ctx, fqdn, typ)
+	if err != nil || rec == nil {
+		return rec, err
+	}
+	if name := ownerName(fqdn, typ); name != "" {
+		mark, err := p.get(ctx, name, "TXT")
+		if err != nil {
+			return nil, err
+		}
+		if mark != nil && len(mark.Values) == 1 {
+			rec.Owner, _ = strings.CutPrefix(mark.Values[0], dns.OwnerComment(""))
+		}
+	}
+	return rec, nil
+}
+
+func (p *Provider) get(ctx context.Context, fqdn, typ string) (*dns.Record, error) {
 	id, err := p.id(ctx)
 	if err != nil {
 		return nil, err
@@ -210,20 +238,33 @@ func (p *Provider) change(ctx context.Context, comment string, changes ...change
 	return p.call(ctx, http.MethodPost, "/hostedzone/"+id+"/rrset", nil, append([]byte(xml.Header), body...), nil)
 }
 
-// Set implements dns.Provider: one UPSERT of the whole record set.
+// Set implements dns.Provider: one UPSERT of the whole record set, and of the one naming its owner.
 func (p *Provider) Set(ctx context.Context, rec dns.Record, owner string) error {
-	return p.change(ctx, dns.OwnerComment(owner), change{Action: "UPSERT",
-		Set: rrset{Name: rec.FQDN, Type: rec.Type, TTL: rec.TTL, Values: dns.Normalize(rec.Type, rec.Values)}})
+	changes := []change{{Action: "UPSERT", Set: rrset{Name: rec.FQDN, Type: rec.Type, TTL: rec.TTL, Values: dns.Normalize(rec.Type, rec.Values)}}}
+	if name := ownerName(rec.FQDN, rec.Type); name != "" {
+		changes = append(changes, change{Action: "UPSERT", Set: rrset{Name: name, Type: "TXT", TTL: ownerTTL, Values: []string{dns.OwnerComment(owner)}}})
+	}
+	return p.change(ctx, dns.OwnerComment(owner), changes...)
 }
 
 // Delete implements dns.Provider. Route 53 deletes only an exact record set, so it is read first.
 func (p *Provider) Delete(ctx context.Context, fqdn, typ string) error {
-	cur, err := p.Get(ctx, fqdn, typ)
+	cur, err := p.get(ctx, fqdn, typ)
 	if errors.Is(err, dns.ErrNoZone) || (err == nil && cur == nil) {
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	return p.change(ctx, "removed by enclave", change{Action: "DELETE", Set: rrset{Name: fqdn, Type: typ, TTL: cur.TTL, Values: cur.Values}})
+	changes := []change{{Action: "DELETE", Set: rrset{Name: fqdn, Type: typ, TTL: cur.TTL, Values: cur.Values}}}
+	if name := ownerName(fqdn, typ); name != "" {
+		mark, err := p.get(ctx, name, "TXT")
+		if err != nil {
+			return err
+		}
+		if mark != nil {
+			changes = append(changes, change{Action: "DELETE", Set: rrset{Name: name, Type: "TXT", TTL: mark.TTL, Values: mark.Values}})
+		}
+	}
+	return p.change(ctx, "removed by enclave", changes...)
 }

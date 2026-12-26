@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/enclavestack/platform/internal/backup"
+	"github.com/enclavestack/platform/internal/buckets"
 	"github.com/enclavestack/platform/internal/domain"
 	"github.com/enclavestack/platform/internal/store"
 	"github.com/enclavestack/platform/internal/webhook"
@@ -279,15 +280,11 @@ func (m *Monitor) destination(ctx context.Context, x *domain.Resource, d api.Log
 		}
 		return m.objectDest(ctx, t, d.Bucket.Prefix)
 	case d.S3 != nil:
-		raw, err := m.secretValue(ctx, x.ProjectName(), d.S3.CredentialsSecret)
+		t, err := buckets.S3Target(ctx, x.ProjectName(), api.S3Destination{Endpoint: d.S3.Endpoint, Region: d.S3.Region, Bucket: d.S3.Bucket, CredentialsSecret: d.S3.CredentialsSecret}, m.secretValue)
 		if err != nil {
 			return nil, err
 		}
-		var c struct{ AccessKey, SecretKey string }
-		if json.Unmarshal([]byte(raw), &c) != nil || c.AccessKey == "" {
-			return nil, fmt.Errorf(`the secret %s must hold JSON {"accessKey": "…", "secretKey": "…"}`, d.S3.CredentialsSecret)
-		}
-		return m.objectDest(ctx, backup.Target{Endpoint: d.S3.Endpoint, Region: d.S3.Region, Bucket: d.S3.Bucket, AccessKey: c.AccessKey, SecretKey: c.SecretKey}, d.S3.Prefix)
+		return m.objectDest(ctx, t, d.S3.Prefix)
 	case d.HTTP != nil:
 		h, err := headers(d.HTTP.HeadersSecret)
 		return &httpDest{m: m, url: d.HTTP.URL, headers: h, format: ndjson}, err
@@ -309,25 +306,16 @@ func withPath(base, path string) string {
 	return base + path
 }
 
-// bucketTarget reaches a EnclaveStack bucket with the object store's credentials.
+// bucketTarget reaches a bucket, wherever it lives.
 func (m *Monitor) bucketTarget(ctx context.Context, project, name string) (backup.Target, error) {
 	b, err := m.Store.GetResourceByName(ctx, project, api.KindBucket, name)
 	if err != nil {
 		return backup.Target{}, fmt.Errorf("the bucket %s doesn't exist", name)
 	}
-	endpoint, _ := b.Outputs["endpoint"].(string)
-	if b.Phase != api.PhaseReady || endpoint == "" {
+	if b.Phase != api.PhaseReady {
 		return backup.Target{}, fmt.Errorf("the bucket %s isn't ready", name)
 	}
-	raw, err := m.secretValue(ctx, api.DefaultProject, domain.ObjectStoreCredentialsSecret)
-	if err != nil {
-		return backup.Target{}, err
-	}
-	var c struct{ AccessKey, SecretKey string }
-	if err := json.Unmarshal([]byte(raw), &c); err != nil {
-		return backup.Target{}, errors.New("the object store's credentials are unreadable")
-	}
-	return backup.Target{Endpoint: endpoint, Bucket: b.Name, AccessKey: c.AccessKey, SecretKey: c.SecretKey}, nil
+	return buckets.Target(ctx, b, m.secretValue)
 }
 
 type objectDest struct {

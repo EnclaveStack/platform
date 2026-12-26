@@ -53,9 +53,24 @@ type appModel struct {
 	BucketAccess []bucketGrantModel `tfsdk:"bucket_access"`
 	BucketCreds  types.String       `tfsdk:"bucket_credentials_secret"`
 	// v0.10 (L2-016 TF-55, ADR-056)
-	Previews   *previewsModel `tfsdk:"previews"`
-	WebhookURL types.String   `tfsdk:"webhook_url"`
-	Timeouts   timeouts.Value `tfsdk:"timeouts"`
+	Previews *previewsModel `tfsdk:"previews"`
+	// Portable environments (L2-017 TF-60, TF-61)
+	ImageCredentials types.String       `tfsdk:"image_credentials_secret"`
+	BeforeDeploy     *beforeDeployModel `tfsdk:"before_deploy"`
+	WebhookURL       types.String       `tfsdk:"webhook_url"`
+	Timeouts         timeouts.Value     `tfsdk:"timeouts"`
+}
+
+// beforeDeployModel mirrors api.BeforeDeploy.
+type beforeDeployModel struct {
+	Command types.List   `tfsdk:"command"`
+	Timeout types.Int64  `tfsdk:"timeout_seconds"`
+	Image   types.String `tfsdk:"image"`
+}
+
+// imageCredentialsAttr is image_credentials_secret on apps, jobs and functions (TF-60).
+func imageCredentialsAttr(extra string) schema.StringAttribute {
+	return schema.StringAttribute{Optional: true, Description: "Name of the secret a private image is pulled with. It holds JSON: username and password, or accessKey and secretKey for Amazon ECR." + extra}
 }
 
 // previewsModel mirrors api.Previews.
@@ -188,6 +203,15 @@ func (r *appResource) Schema(ctx context.Context, _ resource.SchemaRequest, resp
 					"start_period_seconds": schema.Int64Attribute{Optional: true, Description: "Seconds to wait before the first check.",
 						Validators: []validator.Int64{int64validator.Between(0, api.HealthStartPeriodMax)}},
 				}},
+			"image_credentials_secret": imageCredentialsAttr(""),
+			"before_deploy": schema.SingleNestedAttribute{Optional: true,
+				Description: "A command that must succeed before each new revision starts, such as a database migration. An interrupted deploy runs it again, so it must be safe to run twice.",
+				Attributes: map[string]schema.Attribute{
+					"command": schema.ListAttribute{Required: true, ElementType: types.StringType, Description: "The command and its arguments."},
+					"timeout_seconds": schema.Int64Attribute{Optional: true, Computed: true, Default: int64default.StaticInt64(api.BeforeDeployTimeoutDefault), Description: "Stop it, and the deploy, after this many seconds (1–1800).",
+						Validators: []validator.Int64{int64validator.Between(api.BeforeDeployTimeoutMin, api.BeforeDeployTimeoutMax)}},
+					"image": schema.StringAttribute{Optional: true, Description: "Image it runs in (default: the new revision's)."},
+				}},
 			"serving_revision": schema.Int64Attribute{Computed: true, Description: "The revision receiving traffic."},
 			"replicas": schema.Int64Attribute{Optional: true, Computed: true, Default: int64default.StaticInt64(api.ReplicasDefault),
 				Description: "Containers per revision (1–10); a published app runs one.", Validators: []validator.Int64{int64validator.Between(api.ReplicasMin, api.ReplicasMax)}},
@@ -230,6 +254,11 @@ func (m *appModel) spec(ctx context.Context) (api.AppSpec, diag.Diagnostics) {
 		diags.Append(m.SecretEnv.ElementsAs(ctx, &s.SecretEnv, false)...)
 	}
 	s.Strategy = m.Strategy.ValueString()
+	s.ImageCredentialsSecret = m.ImageCredentials.ValueString()
+	if b := m.BeforeDeploy; b != nil {
+		s.BeforeDeploy = &api.BeforeDeploy{TimeoutSeconds: int(b.Timeout.ValueInt64()), Image: b.Image.ValueString()}
+		diags.Append(b.Command.ElementsAs(ctx, &s.BeforeDeploy.Command, false)...)
+	}
 	if h := m.HealthCheck; h != nil {
 		s.HealthCheck = &api.HealthCheck{Type: h.Type.ValueString(), Path: h.Path.ValueString(), Port: int(h.Port.ValueInt64()),
 			IntervalSeconds: int(h.Interval.ValueInt64()), TimeoutSeconds: int(h.Timeout.ValueInt64()),
@@ -343,6 +372,11 @@ func (m *appModel) fill(r api.Resource) {
 		m.Strategy = types.StringValue(api.StrategyRolling)
 	}
 	m.HealthCheck = fillHealth(s.HealthCheck, m.HealthCheck)
+	m.ImageCredentials = strOrNull(s.ImageCredentialsSecret)
+	m.BeforeDeploy = nil
+	if b := s.BeforeDeploy; b != nil {
+		m.BeforeDeploy = &beforeDeployModel{Command: listOrNull(b.Command, types.ListNull(types.StringType)), Timeout: types.Int64Value(int64(b.TimeoutSeconds)), Image: strOrNull(b.Image)}
+	}
 	m.Serving = outInt(r, "servingRevision")
 	m.Network, m.Subnet = strOrNull(s.Network), strOrNull(s.Subnet)
 	m.Replicas = types.Int64Value(int64(max(s.Replicas, 1)))
@@ -428,7 +462,8 @@ func (r *appResource) Update(ctx context.Context, req resource.UpdateRequest, re
 		"port": nilIfZero(spec.Port), "command": nilIfEmpty(spec.Command), "env": nilIfEmptyMap(spec.Env), "secretEnv": nilIfEmptyMap(spec.SecretEnv),
 		"strategy": spec.Strategy, "healthCheck": spec.HealthCheck, // a nil check encodes as null: cleared
 		"network": nilIfEmptyString(spec.Network), "subnet": nilIfEmptyString(spec.Subnet), "replicas": spec.Replicas, "volumes": nilIfNoMounts(spec.Volumes),
-		"bucketAccess": nilIfNoGrants(spec.BucketAccess), "previews": spec.Previews}
+		"bucketAccess": nilIfNoGrants(spec.BucketAccess), "previews": spec.Previews,
+		"imageCredentialsSecret": nilIfEmptyString(spec.ImageCredentialsSecret), "beforeDeploy": spec.BeforeDeploy}
 	maps.Copy(patch, plan.machinePatch(&state.placementModel))
 	res, err := r.updateAndWait(ctx, state.ID.ValueString(), patch, timeout)
 	if err != nil {

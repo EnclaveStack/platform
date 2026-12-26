@@ -24,11 +24,13 @@ type functionFlags struct {
 	buckets               []string
 	wait                  bool
 	place                 placementFlags
+	imageCreds            string
 }
 
 func (f *functionFlags) bind(cmd *cobra.Command) {
 	fl := cmd.Flags()
 	fl.StringVar(&f.image, "image", "", "container image started once per event, e.g. alpine:3.22")
+	bindImageCredentials(cmd, &f.imageCreds)
 	fl.StringVar(&f.schedule, "schedule", "", `run on a cron schedule: 5 fields ("*/5 * * * *") or @hourly, @daily, @weekly, @monthly`)
 	fl.StringVar(&f.zone, "time-zone", "", "IANA time zone for the schedule (default: the machine's)")
 	fl.StringArrayVar(&f.queues, "queue", nil, "run for each message of this queue (repeatable)")
@@ -91,6 +93,9 @@ func (a *app) functionCmd() *cobra.Command {
 			patch := map[string]any{}
 			if ch("image") {
 				patch["image"] = uf.image
+			}
+			if ch("image-credentials") {
+				patch["imageCredentialsSecret"] = orNil(uf.imageCreds)
 			}
 			if len(args) > 1 {
 				patch["command"] = args[1:]
@@ -208,7 +213,8 @@ func (f *functionFlags) spec(command []string) (api.FunctionSpec, error) {
 		return api.FunctionSpec{}, err
 	}
 	return api.FunctionSpec{Image: f.image, Command: command, Env: env, SecretEnv: senv, MemoryMiB: f.memory, TimeoutSeconds: int(f.timeout.Seconds()),
-		Concurrency: f.concurrency, Triggers: t, Network: f.place.network, Subnet: f.place.subnet, BucketAccess: buckets, Placed: f.place.placed()}, nil
+		Concurrency: f.concurrency, Triggers: t, Network: f.place.network, Subnet: f.place.subnet, BucketAccess: buckets, Placed: f.place.placed(),
+		ImageCredentialsSecret: f.imageCreds}, nil
 }
 
 // Previews (L2-016 CLI-60, ADR-056): `enclave app preview create / ls / rm`.

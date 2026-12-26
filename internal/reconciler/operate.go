@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/enclavestack/platform/internal/buckets"
 	"github.com/enclavestack/platform/internal/domain"
 	"github.com/enclavestack/platform/internal/engine"
 	"github.com/enclavestack/platform/internal/secretstores"
@@ -192,10 +193,10 @@ func (r *Reconciler) syncProjectStore(ctx context.Context, project, except strin
 	if err != nil {
 		return err
 	}
-	var buckets []string
+	var names []string
 	for _, b := range list {
-		if b.ID != except && b.Phase != api.PhaseDeleting {
-			buckets = append(buckets, b.Name)
+		if b.ID != except && b.Phase != api.PhaseDeleting && buckets.Outside(b) == nil {
+			names = append(names, b.Name)
 		}
 	}
 	raw, err := r.secretValue(ctx, project, domain.ObjectStoreCredentialsSecret)
@@ -210,5 +211,5 @@ func (r *Reconciler) syncProjectStore(ctx context.Context, project, except strin
 	if err != nil {
 		return err
 	}
-	return r.Driver.SetProjectStoreAccess(ctx, engine.ObjectStore{AccessKey: user.AccessKey, SecretKey: user.SecretKey}, buckets, root)
+	return r.Driver.SetProjectStoreAccess(ctx, engine.ObjectStore{AccessKey: user.AccessKey, SecretKey: user.SecretKey}, names, root)
 }

@@ -307,7 +307,7 @@ function kindCommand(r: Resource): string {
       return [...parts, '--wait'].join(' \\\n  ');
     }
     case 'cache':
-      return `enclave cache create ${r.name} --max-memory ${(r.spec as CacheSpec).maxMemoryMiB ?? 256}${placementFlags(r.spec as CacheSpec)} --wait`;
+      return `enclave cache create ${r.name} --max-memory ${(r.spec as CacheSpec).maxMemoryMiB ?? 256}${(r.spec as CacheSpec).mode === 'durable' ? ' --mode durable' : ''}${placementFlags(r.spec as CacheSpec)} --wait`;
     case 'network': {
       const n = r.spec as NetworkSpec;
       const parts = [`enclave network create ${r.name}`, `--cidr ${n.cidr}`];
@@ -349,8 +349,13 @@ function kindCommand(r: Resource): string {
       parts.push('--wait');
       return parts.join(' \\\n  ');
     }
-    case 'bucket':
-      return `enclave bucket create ${r.name}${(r.spec as BucketSpec).versioning ? ' --versioning' : ''} --wait`;
+    case 'bucket': {
+      const b = r.spec as BucketSpec;
+      if (!b.external) return `enclave bucket create ${r.name}${b.versioning ? ' --versioning' : ''} --wait`;
+      const x = b.external;
+      return [`enclave bucket create ${r.name}`, `--external-endpoint ${sh(x.endpoint)}`, ...(x.region ? [`--external-region ${sh(x.region)}`] : []),
+        `--external-bucket ${sh(x.bucket)}`, `--external-credentials ${x.credentialsSecret}`, '--wait'].join(' \\\n  ');
+    }
     case 'secret': {
       const src = (r.spec as { source?: { store: string; key: string; field?: string } }).source;
       if (src) return `enclave secret create ${r.name} --from-store ${src.store} --key ${sh(src.key)}${src.field ? ` --field ${sh(src.field)}` : ''} --wait`;
@@ -359,6 +364,7 @@ function kindCommand(r: Resource): string {
     case 'function': {
       const f = r.spec as FunctionSpec;
       const parts = [`enclave function create ${r.name}`, `--image ${sh(f.image)}`];
+      if (f.imageCredentialsSecret) parts.push(`--image-credentials ${f.imageCredentialsSecret}`);
       for (const t of f.triggers ?? []) {
         if (t.schedule) parts.push(`--schedule ${sh(t.schedule)}`, ...(t.timeZone ? [`--time-zone ${t.timeZone}`] : []));
         if (t.queue) parts.push(`--queue ${t.queue}`);
@@ -380,6 +386,7 @@ function kindCommand(r: Resource): string {
       const parts = [`enclave job create ${r.name}`, `--schedule ${sh(j.schedule)}`];
       if (j.timeZone) parts.push(`--time-zone ${j.timeZone}`);
       parts.push(j.app ? `--app ${j.app}` : `--image ${sh(j.image ?? '')}`);
+      if (j.imageCredentialsSecret) parts.push(`--image-credentials ${j.imageCredentialsSecret}`);
       if (j.timeoutSeconds && j.timeoutSeconds !== RULES.jobTimeoutDefault) parts.push(`--run-timeout ${j.timeoutSeconds}s`);
       if (j.overlap === 'allow') parts.push('--overlap allow');
       if (j.memoryMiB && j.memoryMiB !== RULES.appMemoryDefault) parts.push(`--memory ${j.memoryMiB}`);
@@ -394,13 +401,14 @@ function kindCommand(r: Resource): string {
     }
     case 'backup': {
       const b = r.spec as BackupSpec;
-      const parts = [`enclave backup create ${r.name}`, b.source.database ? `--source database/${b.source.database}` : b.source.volume ? `--source volume/${b.source.volume}` : `--source cache/${b.source.cache ?? ''}`];
+      const parts = [`enclave backup create ${r.name}`, b.source.controlPlane ? '--control-plane' : b.source.database ? `--source database/${b.source.database}` : b.source.volume ? `--source volume/${b.source.volume}` : `--source cache/${b.source.cache ?? ''}`];
       if (b.destination.s3) {
         const s3 = b.destination.s3;
         parts.push(`--s3-endpoint ${sh(s3.endpoint)}`);
         if (s3.region) parts.push(`--s3-region ${sh(s3.region)}`);
         parts.push(`--s3-bucket ${sh(s3.bucket)}`, `--s3-credentials ${s3.credentialsSecret}`);
       } else parts.push(`--bucket ${b.destination.bucket ?? ''}`);
+      if (b.encryptionSecret) parts.push(`--encryption-secret ${b.encryptionSecret}`);
       if (b.schedule && b.schedule !== RULES.backupScheduleDefault) parts.push(`--schedule ${sh(b.schedule)}`);
       if (b.timeZone) parts.push(`--time-zone ${b.timeZone}`);
       if (b.prefix && b.prefix !== RULES.backupPrefixDefault) parts.push(`--prefix ${sh(b.prefix)}`);
@@ -456,6 +464,13 @@ function kindCommand(r: Resource): string {
         if (g.webhookSecret) parts.push(`--webhook-secret ${g.webhookSecret}`);
         if (g.deployOnPush) parts.push('--deploy-on-push');
       } else parts.push(`--image ${sh(s.image ?? '')}`);
+      if (s.imageCredentialsSecret) parts.push(`--image-credentials ${s.imageCredentialsSecret}`);
+      const bd = s.beforeDeploy;
+      if (bd) {
+        for (const c of bd.command) parts.push(`--before-deploy ${sh(c)}`);
+        if (bd.timeoutSeconds && bd.timeoutSeconds !== RULES.beforeDeployTimeoutDefault) parts.push(`--before-deploy-timeout ${bd.timeoutSeconds}s`);
+        if (bd.image) parts.push(`--before-deploy-image ${sh(bd.image)}`);
+      }
       const pv = s.previews;
       if (pv?.enabled) {
         parts.push('--previews');
@@ -678,6 +693,7 @@ export function tofuBlock(r: Resource): string {
     case 'function': {
       const f = r.spec as FunctionSpec;
       lines.push(`  image = ${hcl(f.image)}`);
+      if (f.imageCredentialsSecret) lines.push(`  image_credentials_secret = ${hcl(f.imageCredentialsSecret)}`);
       if (f.command?.length) lines.push(`  command = [${f.command.map(hcl).join(', ')}]`);
       const env = hclMap(f.env);
       if (env) lines.push(`  env = ${env}`);
@@ -703,6 +719,7 @@ export function tofuBlock(r: Resource): string {
       lines.push(`  schedule = ${hcl(j.schedule)}`);
       if (j.timeZone) lines.push(`  time_zone = ${hcl(j.timeZone)}`);
       lines.push(j.app ? `  app = ${hcl(j.app)}` : `  image = ${hcl(j.image ?? '')}`);
+      if (j.imageCredentialsSecret) lines.push(`  image_credentials_secret = ${hcl(j.imageCredentialsSecret)}`);
       if (j.command?.length) lines.push(`  command = [${j.command.map(hcl).join(', ')}]`);
       const env = hclMap(j.env);
       if (env) lines.push(`  env = ${env}`);
@@ -720,7 +737,7 @@ export function tofuBlock(r: Resource): string {
     }
     case 'backup': {
       const b = r.spec as BackupSpec;
-      lines.push(b.source.database ? `  source = { database = ${hcl(b.source.database)} }` : b.source.volume ? `  source = { volume = ${hcl(b.source.volume)} }` : `  source = { cache = ${hcl(b.source.cache ?? '')} }`);
+      lines.push(b.source.controlPlane ? '  source = { control_plane = true }' : b.source.database ? `  source = { database = ${hcl(b.source.database)} }` : b.source.volume ? `  source = { volume = ${hcl(b.source.volume)} }` : `  source = { cache = ${hcl(b.source.cache ?? '')} }`);
       if (b.destination.s3) {
         const s3 = b.destination.s3;
         const fields = [`    endpoint = ${hcl(s3.endpoint)}`];
@@ -728,6 +745,7 @@ export function tofuBlock(r: Resource): string {
         fields.push(`    bucket = ${hcl(s3.bucket)}`, `    credentials_secret = ${hcl(s3.credentialsSecret)}`);
         lines.push(`  s3 = {\n${fields.join('\n')}\n  }`);
       } else lines.push(`  bucket = ${hcl(b.destination.bucket ?? '')}`);
+      if (b.encryptionSecret) lines.push(`  encryption_secret = ${hcl(b.encryptionSecret)}`);
       if (b.schedule && b.schedule !== RULES.backupScheduleDefault) lines.push(`  schedule = ${hcl(b.schedule)}`);
       if (b.timeZone) lines.push(`  time_zone = ${hcl(b.timeZone)}`);
       if (b.prefix && b.prefix !== RULES.backupPrefixDefault) lines.push(`  prefix = ${hcl(b.prefix)}`);
@@ -769,11 +787,19 @@ export function tofuBlock(r: Resource): string {
     }
     case 'cache':
       lines.push(`  max_memory_mib = ${(r.spec as CacheSpec).maxMemoryMiB ?? 256}`);
+      if ((r.spec as CacheSpec).mode === 'durable') lines.push('  mode = "durable"');
       placement(r.spec as CacheSpec);
       break;
-    case 'bucket':
-      lines.push(`  versioning = ${(r.spec as BucketSpec).versioning ? 'true' : 'false'}`);
+    case 'bucket': {
+      const b = r.spec as BucketSpec;
+      if (b.external) {
+        const fields = [`    endpoint = ${hcl(b.external.endpoint)}`];
+        if (b.external.region) fields.push(`    region = ${hcl(b.external.region)}`);
+        fields.push(`    bucket = ${hcl(b.external.bucket)}`, `    credentials_secret = ${hcl(b.external.credentialsSecret)}`);
+        lines.push(`  external = {\n${fields.join('\n')}\n  }`);
+      } else lines.push(`  versioning = ${b.versioning ? 'true' : 'false'}`);
       break;
+    }
     case 'secret': {
       const src = (r.spec as { source?: { store: string; key: string; field?: string } }).source;
       if (src) lines.push(`  source = { store = ${hcl(src.store)}, key = ${hcl(src.key)}${src.field ? `, field = ${hcl(src.field)}` : ''} }`);
@@ -864,6 +890,14 @@ export function tofuBlock(r: Resource): string {
         if (g.deployOnPush) fields.push('    deploy_on_push = true');
         lines.push(`  source = {\n${fields.join('\n')}\n  }`);
       } else lines.push(`  image = ${hcl(s.image ?? '')}`);
+      if (s.imageCredentialsSecret) lines.push(`  image_credentials_secret = ${hcl(s.imageCredentialsSecret)}`);
+      if (s.beforeDeploy) {
+        const b = s.beforeDeploy;
+        const fields = [`    command = [${b.command.map(hcl).join(', ')}]`];
+        if (b.timeoutSeconds && b.timeoutSeconds !== RULES.beforeDeployTimeoutDefault) fields.push(`    timeout_seconds = ${b.timeoutSeconds}`);
+        if (b.image) fields.push(`    image = ${hcl(b.image)}`);
+        lines.push(`  before_deploy = {\n${fields.join('\n')}\n  }`);
+      }
       if (s.previews) {
         const pv = s.previews;
         const fields = [`    enabled = ${pv.enabled}`];
