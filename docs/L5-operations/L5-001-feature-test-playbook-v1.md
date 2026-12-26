@@ -6,7 +6,7 @@
 | Document ID | L5-001-feature-test-playbook-v1 |
 | Layer | L5 — Operations & GTM |
 | Status | Draft |
-| Version | v35 |
+| Version | v36 |
 | Created | 2026-10-20 |
 | Last Updated | 2026-12-26 |
 | Owner | Soupler |
@@ -683,6 +683,40 @@ The console runs against the in-memory mock with `VITE_ENCLAVE_API=mock pnpm dev
 - **Error paths**: `install` on an empty data folder → a usage error that says to finish the setup; `uninstall` when nothing is installed → a usage error.
 - **Automated**: `internal/agent` (`TestServerService`), `internal/cli` (`TestServerInstall`, `TestKeepAwake`). launchd and systemd themselves are only checked by hand.
 
+## 2m · Isolation and data protection walk-throughs (`L2-018`)
+
+**Use an engine that holds nothing else for the clean-ups below**: they remove every stopped container, unused image and unused volume on it. On a Mac: `colima start trial --activate=false`, then `export DOCKER_HOST=unix://$HOME/.colima/trial/docker.sock`, and `colima delete trial --data` afterwards.
+
+### Clean-ups keep the data (DAT-01)
+1. `enclave project create shop`, a database `orders` in it with a table and a row, and an app. Stop the project: console, **Settings › Projects**, **Stop**.
+2. `docker system prune --all --force --volumes` and `docker volume prune --all --force`.
+   - **Expected**: the database's volume (`docker volume ls`: `es-<its ID>-data`) and the keeper's `es-system-keeper-…` are still there.
+3. **Start** the project. It needs the internet: the images were removed too.
+   - **Expected**: within a minute or so everything is ready, and the row is there.
+
+### Lost data isn't replaced (DAT-02, DAT-03)
+1. Remove the keeper, the database's container and its volume with `docker rm -f` and `docker volume rm`.
+   - **Expected**: within a minute the database is `failed`, and the message says its volume was deleted. `enclave retry` fails the same way. The console shows **Start empty**.
+2. `enclave start-empty database orders --project shop --wait`.
+   - **Expected**: it asks first, then the database is ready and empty.
+
+### The live project (DAT-04)
+1. `enclave project update shop --live`, then `enclave db delete orders --project shop`.
+   - **Expected**: refused, naming `enclave project update shop --live=false`.
+
+### Projects apart (ISO-*)
+1. In a second new project, run a job with `redis-cli -h <private IP of a cache in shop> ping`.
+   - **Expected**: no answer. The same job in `shop` gets `PONG`.
+2. `enclave project get shop` and `enclave project get default`.
+   - **Expected**: Network "its own", and "shared with other projects".
+
+### Limits (LIM-*)
+1. `enclave app update web --cpus 0.5 --wait`, then load it.
+   - **Expected**: `docker stats` stays near 50 %.
+2. Create apps with `--memory` above the machine's in total.
+   - **Expected**: they start; the command and the console's overview warn.
+- **Known limits**: a database whose container still runs can't lose its volume, so the loss shows once the container is gone. Deleting volumes by force after removing the keeper, or deleting Docker's own disk, isn't prevented.
+
 ## Version history
 
 | Version | Date | Author | Summary of changes |
@@ -722,3 +756,4 @@ The console runs against the in-memory mock with `VITE_ENCLAVE_API=mock pnpm dev
 | v33 | 2026-10-26 | Soupler | §2k v0.10 walk-throughs: functions, previews, the standby, database options, volume backups, event notifications, connections, CI networks (L2-016) |
 | v34 | 2026-12-25 | Soupler | §2l: durable caches, private images, before deploy, control-plane backup, outside buckets, environments (`L2-017`) |
 | v35 | 2026-12-26 | Soupler | §2l: one variable per environment, `--not-live`, a dump of a stopped project, the server as a service |
+| v36 | 2026-12-26 | Soupler | §2m isolation and data protection walk-throughs (`L2-018`) |

@@ -6,9 +6,9 @@
 | Document ID | L3-006-security-architecture-v1 |
 | Layer | L3 — Architecture |
 | Status | Draft |
-| Version | v16 |
+| Version | v17 |
 | Created | 2026-10-20 |
-| Last Updated | 2026-12-25 |
+| Last Updated | 2026-12-26 |
 | Owner | Soupler |
 | Reviewers | Soupler |
 | Copyright | © 2026 Soupler |
@@ -219,6 +219,15 @@ The point of this feature is to let the internet in, so every control below star
 | An app gets more of an outside bucket than its grant says | A level EnclaveStack can't enforce is refused. The keys in the secret decide: limit them where the bucket lives |
 | A before-deploy container is used to escape | It has the app's own limits: never privileged, no host network, no host mounts, the app's firewall rules |
 
+## 16 · Isolation and data protection (`L2-018`, ADR-068 – ADR-071)
+
+- **Between projects.** A project made from 0.11.0 on has a network of its own. Its containers can't be reached from another project or from `default`, by name or address. `default` and older projects still share one network; there, passwords and firewalls are what separates them.
+- **Containers.** Every container has `no-new-privileges` and lacks `NET_RAW`, `MKNOD`, `SETFCAP` and `SETPCAP`. An app, job or function can ask for Docker's defaults with `dockerPermissions`. EnclaveStack never runs a container of a user's in privileged mode or with the host's network or folders.
+- **Using too much.** Each container has a memory limit and at most 2,048 processes and threads (8,192 for data services). An app can have a CPU limit. When the processor is full, data services get twice an app's share.
+- **The keeper** mounts every volume read-only. It has no network, no capabilities, an unprivileged user and a read-only file system.
+- **Limits of this.** Containers share the computer's kernel. EnclaveStack is for apps of one owner or team, not for running code of people who don't trust each other. Someone who can use Docker on the machine can read and delete everything.
+- **The published port of a database** listens on `127.0.0.1`. On a Mac, containers can reach the Mac's own loopback ports through the address Docker Desktop or Colima gives the host, so the password is what protects it there.
+
 ## Version history
 
 | Version | Date | Author | Summary of changes |
@@ -239,3 +248,4 @@ The point of this feature is to let the internet in, so every control below star
 | v14 | 2026-10-24 | Soupler | §13 bucket objects: access, keys, size, downloads, logs (L2-013) |
 | v15 | 2026-10-24 | Soupler | §14 public access: home exposure, isolation per tunnel, the gate (sessions, sign-in, headers, failing closed, its listener), connectors, credentials, Cloudflare's view, edge machines, the edge join, PROXY protocol, quick links (L2-014) |
 | v16 | 2026-12-25 | Soupler | §15: registry credentials, before-deploy, control-plane backups, outside buckets, copies between environments and the live mark (`L2-017`) |
+| v17 | 2026-12-26 | Soupler | §16: networks between projects, container permissions, limits, what protects data (`L2-018`) |

@@ -304,6 +304,7 @@ func (e *envs) upCmd() *cobra.Command {
 				return nil
 			}
 			fmt.Fprintf(e.io.Out, "%s is what the file says.\n", s.Name)
+			e.warnMemory(cmd.Context(), s.c)
 			return nil
 		},
 	}
@@ -640,6 +641,9 @@ func (e *envs) stateCmd(verb, state, short string) *cobra.Command {
 				return err
 			}
 			fmt.Fprintf(e.io.Out, "%s is %s.\n", s.Name, state)
+			if state == api.ProjectRunning {
+				e.warnMemory(cmd.Context(), s.c)
+			}
 			return nil
 		},
 	}

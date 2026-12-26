@@ -6,7 +6,7 @@
 | Document ID | L3-001-system-architecture-v1 |
 | Layer | L3 — Architecture |
 | Status | Draft |
-| Version | v20 |
+| Version | v21 |
 | Created | 2026-10-20 |
 | Last Updated | 2026-12-26 |
 | Owner | Soupler |
@@ -82,6 +82,8 @@ EnclaveStack is **one Go binary** (`enclave`) that is both the control plane (`e
 | Environments *(v0.11)* | `internal/service/environments.go`, `internal/reconciler/environments.go` | A project's state and live mark; which environment holds a DNS name (ADR-066) | The store, the DNS providers through the reconciler | Other servers |
 | App file *(v0.11)* | `internal/cli` (`appfile.go`, `envs_cmd.go`, `envs_copy.go`, `dump_cmd.go`) | Reading `enclave.yaml`, and `up`, `stop`, `start`, `copy`, `switch`, `envs`, `db dump`, `db load` across servers | The public API only | The store and the engine |
 | Service installer *(v0.11)* | `internal/agent/service.go`, `internal/cli/service_cmd.go` | launchd and systemd units for the server and the agent; keeping the computer awake (HOM-01, HOM-02) | `launchctl`, `systemctl`, `caffeinate`, `systemd-inhibit` | — |
+
+**Isolation and data protection** (`L2-018`). A project made from 0.11.0 on has a managed network the control plane makes and names itself; it isn't a resource. The Docker driver keeps one idle container, the keeper, that mounts every EnclaveStack volume on its engine, so Docker's clean-up commands see none as unused. The control plane remembers which resources have had data (`kept_data`) and refuses to make one again empty.
 
 ## 3 · Data ownership
 
@@ -161,3 +163,4 @@ ADR-001 and ADR-002 are recorded here; ADR-003 onward are in `L3-003`, with thei
 | v18 | 2026-10-24 | Soupler | §2: tunnels, relays and the gate components (L2-014, ADR-051 – ADR-053) |
 | v19 | 2026-10-25 | Soupler | §2: the release builder and install script (ADR-054) |
 | v20 | 2026-12-26 | Soupler | §2, §3 and flow 9: registry sign-in, outside buckets, copies, environments, the app file and the service installer (`L2-017`, ADR-061 – ADR-067) |
+| v21 | 2026-12-26 | Soupler | §2: project networks, the keeper of volumes and limits (`L2-018`, ADR-068 – ADR-071) |

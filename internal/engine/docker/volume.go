@@ -10,7 +10,6 @@ import (
 	"github.com/docker/docker/api/types"
 	"github.com/docker/docker/api/types/container"
 	"github.com/docker/docker/api/types/mount"
-	"github.com/docker/docker/api/types/volume"
 
 	"github.com/enclavestack/platform/internal/domain"
 	"github.com/enclavestack/platform/internal/engine"
@@ -44,20 +43,11 @@ func (d *Driver) EnsureVolume(ctx context.Context, r *domain.Resource) error {
 	} else if !cerrdefs.IsNotFound(err) {
 		return d.classify(fmt.Errorf("inspect volume %s: %w", name, err))
 	}
-	labels := map[string]string{LabelManaged: "true", LabelResourceID: r.ID, LabelKind: string(r.Kind)}
-	if _, err := d.cli.VolumeCreate(vctx, volume.CreateOptions{Name: name, Labels: labels}); err != nil {
-		return d.classify(fmt.Errorf("create volume %s: %w", name, err))
-	}
-	return nil
+	return d.createVolume(ctx, name, map[string]string{LabelResourceID: r.ID, LabelKind: string(r.Kind)})
 }
 
 func (d *Driver) deleteVolume(ctx context.Context, r *domain.Resource) error {
-	vctx, cancel := context.WithTimeout(ctx, stepTimeout)
-	defer cancel()
-	if err := d.cli.VolumeRemove(vctx, engine.FilesystemVolume(r.ID), true); err != nil && !cerrdefs.IsNotFound(err) {
-		return d.classify(fmt.Errorf("remove volume: %w", err))
-	}
-	return nil
+	return d.removeVolume(ctx, engine.FilesystemVolume(r.ID))
 }
 
 func (d *Driver) volumeHealth(ctx context.Context, r *domain.Resource) (engine.Health, error) {
@@ -101,6 +91,10 @@ func (d *Driver) ExportData(ctx context.Context, r *domain.Resource, w io.Writer
 
 // ImportData implements engine.Driver.
 func (d *Driver) ImportData(ctx context.Context, r *domain.Resource, src io.Reader) error {
+	// Made here, with EnclaveStack's label: the copy helper's mount would make one without it.
+	if err := d.createVolume(ctx, engine.VolumeName(r), map[string]string{LabelResourceID: r.ID}); err != nil {
+		return err
+	}
 	return d.importVolume(ctx, r, engine.VolumeName(r), src)
 }
 
@@ -109,6 +103,9 @@ func (d *Driver) StopResource(ctx context.Context, r *domain.Resource) error {
 	timeout := 30
 	names, err := d.containersFor(ctx, r)
 	if err != nil {
+		return err
+	}
+	if err := d.keepVolumes(ctx); err != nil { // before its own container stops holding them (ADR-070)
 		return err
 	}
 	for _, name := range names {

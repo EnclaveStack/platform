@@ -66,7 +66,7 @@ func TypeScript() string {
 	w("export const ID_PREFIX: Record<Kind, string> = %s;\n", q(prefixes))
 	w("export const STEP_NAMES: Record<Kind, readonly string[]> = %s;\n\n", q(steps))
 
-	w("export const ACTIONS = %s as const;\n", q([]string{api.ActionRestart, api.ActionRedeploy, api.ActionReconcile, api.ActionRun, api.ActionRestore, api.ActionStart, api.ActionStop, api.ActionPurge, api.ActionTest, api.ActionRefresh}))
+	w("export const ACTIONS = %s as const;\n", q([]string{api.ActionRestart, api.ActionRedeploy, api.ActionReconcile, api.ActionRun, api.ActionRestore, api.ActionStart, api.ActionStop, api.ActionPurge, api.ActionTest, api.ActionRefresh, api.ActionStartEmpty}))
 	w("export const HEADERS = { requestId: %s, idempotencyKey: %s, csrf: %s, objectTagPrefix: %s } as const;\n\n", q(api.HeaderRequestID), q(api.HeaderIdempotencyKey), q(api.HeaderCSRF), q(api.ObjectTagHeaderPrefix))
 
 	w("/** Validation rules (L3-002 §4) — the same numbers and patterns the server enforces. */\n")
@@ -76,6 +76,7 @@ func TypeScript() string {
 	w("  envKeyPattern: %s,\n  envMaxEntries: %d,\n  envValueMax: %d,\n", q(api.EnvKeyPatternSource), api.EnvMaxEntries, api.EnvValueMaxLen)
 	w("  commandMaxItems: %d,\n  commandItemMax: %d,\n  portMin: %d,\n  portMax: %d,\n", api.CommandMaxItems, api.CommandItemMaxLen, api.PortMin, api.PortMax)
 	w("  appMemoryMin: %d,\n  appMemoryMax: %d,\n  appMemoryDefault: %d,\n", api.AppMemoryMinMiB, api.AppMemoryMaxMiB, api.AppMemoryDefaultMiB)
+	w("  cpusMin: %v,\n  cpusMax: %v,\n", api.CPUsMin, api.CPUsMax)
 	w("  cacheMemoryMin: %d,\n  cacheMemoryMax: %d,\n  cacheMemoryDefault: %d,\n", api.CacheMemoryMinMiB, api.CacheMemoryMaxMiB, api.CacheMemoryDefault)
 	w("  secretValueMaxBytes: %d,\n  passwordMin: %d,\n  passwordMax: %d,\n", api.SecretValueMaxBytes, api.PasswordMinLen, api.PasswordMaxLen)
 	w("  machineNameMax: %d,\n  emailMax: %d,\n  tokenNameMax: %d,\n  tokenMaxExpiryDays: %d,\n", api.MachineNameMaxLen, api.EmailMaxLen, api.TokenNameMaxLen, api.TokenMaxExpiryDays)

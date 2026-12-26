@@ -189,7 +189,12 @@ func TestEdgePortConflictIsReportedAndDriftIsRepaired(t *testing.T) {
 
 func waitFailed(t *testing.T, c *client.Client, id string) api.Resource {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	return waitFailedWithin(t, c, id, 10*time.Second)
+}
+
+func waitFailedWithin(t *testing.T, c *client.Client, id string, d time.Duration) api.Resource {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), d)
 	defer cancel()
 	r, err := c.WaitReady(ctx, id, 20*time.Millisecond, nil)
 	var fe *client.FailedError

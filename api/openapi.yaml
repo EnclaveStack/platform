@@ -489,7 +489,7 @@ paths:
         synced secret from its store again (EXT-03). The other actions take no body.
       parameters:
         - { $ref: '#/components/parameters/ResourceID' }
-        - { name: action, in: path, required: true, schema: { type: string, enum: [restart, redeploy, reconcile, run, restore, start, stop, purge, test, refresh] } }
+        - { name: action, in: path, required: true, schema: { type: string, enum: [restart, redeploy, reconcile, run, restore, start, stop, purge, test, refresh, start-empty] } }
         - { $ref: '#/components/parameters/CSRF' }
       requestBody: { required: false, content: { application/json: { schema: { oneOf: [{ $ref: '#/components/schemas/RestoreRequest' }, { $ref: '#/components/schemas/TranscodeRequest' }] } } } }
       responses:
@@ -994,7 +994,7 @@ components:
     AcceptInvite: { type: object, required: [code, password], additionalProperties: false, properties: { code: { type: string }, password: { type: string, minLength: 12, maxLength: 256 } } }
     Project:
       type: object
-      required: [name, description, createdAt, resources, state, live, settled, waiting]
+      required: [name, description, createdAt, resources, state, live, settled, waiting, isolated]
       properties:
         name: { type: string }
         description: { type: string }
@@ -1004,6 +1004,7 @@ components:
         live: { type: boolean, description: "It holds the real data: nothing is copied over it" }
         settled: { type: boolean, description: "Everything in it has followed its state" }
         waiting: { type: array, items: { type: string }, description: "What hasn't yet, as kind/name" }
+        isolated: { type: boolean, description: "It has a network of its own (ADR-068); projects made before 0.11.0 share one" }
         copiedFrom: { type: string, description: "The environment its data was last copied from" }
         copiedAt: { type: string, format: date-time }
     ProjectState: { type: string, enum: [running, paused, stopped], description: "paused: programs are off, data services run; stopped: both are off" }
@@ -1239,6 +1240,8 @@ components:
         secretEnv: { type: object, additionalProperties: { type: string }, description: "variable name → secret name" }
         publish: { type: boolean }
         memoryMiB: { type: integer, minimum: 64, maximum: 16384, default: 256 }
+        cpus: { type: number, minimum: 0, maximum: 64, description: "most processors each container may use, 0.1–64; 0 or absent: no limit (ADR-069)" }
+        dockerPermissions: { type: boolean, default: false, description: "keep the permissions Docker gives by default, for an image that uses sudo" }
         strategy: { type: string, enum: [rolling, recreate], default: rolling, description: "rolling starts a new revision and switches only once it is healthy; apps that publish a host port always recreate" }
         healthCheck: { $ref: '#/components/schemas/HealthCheck' }
         network: { type: string, description: "network to place it in (ADR-020); default the default network" }
@@ -1353,6 +1356,8 @@ components:
         timeoutSeconds: { type: integer, minimum: 1, maximum: 86400, default: 3600 }
         overlap: { type: string, enum: [forbid, allow], default: forbid }
         memoryMiB: { type: integer, minimum: 64, maximum: 16384, default: 256 }
+        cpus: { type: number, minimum: 0, maximum: 64, description: "most processors each container may use, 0.1–64; 0 or absent: no limit (ADR-069)" }
+        dockerPermissions: { type: boolean, default: false, description: "keep the permissions Docker gives by default, for an image that uses sudo" }
         network: { type: string, description: "image jobs only; an app job runs in its app's network" }
         subnet: { type: string }
         volumes: { type: array, maxItems: 10, items: { $ref: '#/components/schemas/VolumeMount' } }
@@ -1369,6 +1374,8 @@ components:
         env: { type: object, additionalProperties: { type: string, maxLength: 4096 }, description: "names starting ENCLAVE_ are reserved" }
         secretEnv: { type: object, additionalProperties: { type: string } }
         memoryMiB: { type: integer, minimum: 64, maximum: 8192, default: 256 }
+        cpus: { type: number, minimum: 0, maximum: 64, description: "most processors each container may use, 0.1–64; 0 or absent: no limit (ADR-069)" }
+        dockerPermissions: { type: boolean, default: false, description: "keep the permissions Docker gives by default, for an image that uses sudo" }
         timeoutSeconds: { type: integer, minimum: 1, maximum: 900, default: 60 }
         concurrency: { type: integer, minimum: 1, maximum: 20, default: 5 }
         triggers:

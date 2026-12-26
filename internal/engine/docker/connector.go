@@ -10,7 +10,6 @@ import (
 
 	"github.com/docker/docker/api/types/container"
 	"github.com/docker/docker/api/types/network"
-	"github.com/docker/docker/api/types/volume"
 	"github.com/docker/go-connections/nat"
 
 	"github.com/enclavestack/platform/internal/engine"
@@ -148,11 +147,8 @@ func (d *Driver) createConnector(ctx context.Context, c engine.Connector) error 
 		volumes[c.StateVolume] = c.StatePath
 	}
 	for _, name := range sortedNames(volumes) {
-		vctx, cancel := context.WithTimeout(ctx, stepTimeout)
-		_, err := d.cli.VolumeCreate(vctx, volume.CreateOptions{Name: name, Labels: map[string]string{LabelManaged: "true", LabelResourceID: c.TunnelID}})
-		cancel()
-		if err != nil {
-			return d.classify(fmt.Errorf("create %s: %w", name, err))
+		if err := d.createVolume(ctx, name, map[string]string{LabelResourceID: c.TunnelID}); err != nil {
+			return err
 		}
 		host.Binds = append(host.Binds, name+":"+volumes[name])
 	}
@@ -212,11 +208,8 @@ func (d *Driver) RemoveConnector(ctx context.Context, c engine.Connector) error 
 		if v == "" {
 			continue
 		}
-		vctx, cancel := context.WithTimeout(ctx, stepTimeout)
-		err := d.cli.VolumeRemove(vctx, v, true)
-		cancel()
-		if err != nil && !isNotFound(err) {
-			return d.classify(fmt.Errorf("remove %s: %w", v, err))
+		if err := d.removeVolume(ctx, v); err != nil {
+			return err
 		}
 	}
 	return nil

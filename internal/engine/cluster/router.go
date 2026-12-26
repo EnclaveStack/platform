@@ -178,7 +178,9 @@ func (rt *Router) EdgeStatus(ctx context.Context) engine.EdgeStatus { return rt.
 
 func (rt *Router) RootCA(ctx context.Context) ([]byte, error) { return rt.main().RootCA(ctx) }
 
-// StartJob runs on the job's machine, which WaitJob then reaches.
+// StartJob runs on the job's machine, which WaitJob then reaches. A run is on its network like any container:
+// until the other machines know its address, it can't reach what runs there. So with several machines the
+// container is made first, announced, and then started (XNET-07).
 func (rt *Router) StartJob(ctx context.Context, run engine.JobRun) error {
 	machine := rt.Machines.MachineOf(ctx, run.ResourceID)
 	d, err := rt.driver(machine)
@@ -188,7 +190,38 @@ func (rt *Router) StartJob(ctx context.Context, run engine.JobRun) error {
 	rt.mu.Lock()
 	rt.runs[run.RunID] = machine
 	rt.mu.Unlock()
-	return d.StartJob(ctx, run)
+	res := &domain.Resource{ID: run.ResourceID}
+	if rt.Hooks.Started != nil && len(rt.Machines.OnlineMachines()) > 1 {
+		first := run
+		first.CreateOnly = true
+		if err := d.StartJob(ctx, first); err != nil {
+			return err
+		}
+		rt.announce(ctx, res)
+	}
+	err = d.StartJob(ctx, run)
+	rt.changed(res)
+	return err
+}
+
+// announceTimeout is how long a run waits for the other machines to learn its address.
+const announceTimeout = 10 * time.Second
+
+// announce runs the Started hook. A machine that is slow or in trouble only delays the run, which may not
+// need it: the mesh's next pass tries again.
+func (rt *Router) announce(ctx context.Context, r *domain.Resource) {
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = rt.Hooks.Started(context.WithoutCancel(ctx), r) // the mesh loop reports what doesn't work
+	}()
+	t := time.NewTimer(announceTimeout)
+	defer t.Stop()
+	select {
+	case <-done:
+	case <-t.C:
+	case <-ctx.Done():
+	}
 }
 
 func (rt *Router) WaitJob(ctx context.Context, runID string, timeout time.Duration) (engine.JobResult, error) {

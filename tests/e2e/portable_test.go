@@ -82,8 +82,8 @@ func TestALostMachineComesBackFromItsBackups(t *testing.T) {
 			_ = exec.Command("docker", "rm", "-f", "-v", c).Run()
 		}
 		if volume != "" {
-			if out, err := exec.Command("docker", "volume", "rm", "-f", volume).CombinedOutput(); err != nil {
-				t.Errorf("remove the lost database's volume: %v %s", err, out)
+			if err := removeVolumes(volume); err != nil {
+				t.Error(err)
 			}
 		}
 	}

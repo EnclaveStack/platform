@@ -58,7 +58,7 @@ func (d *Driver) EnsureNetwork(ctx context.Context, in engine.NetworkInput) (eng
 			Labels: map[string]string{LabelManaged: "true", LabelResourceID: r.ID, LabelKind: string(api.KindNetwork)}})
 		cancel()
 		if err != nil && strings.Contains(err.Error(), "overlaps") {
-			return nil, engine.Permanent(fmt.Errorf("%s overlaps a network on this machine that EnclaveStack doesn't manage (%v). Choose another range", spec.CIDR, err))
+			return nil, engine.RangeTaken(spec.CIDR, err)
 		}
 		if err != nil && !strings.Contains(err.Error(), "already exists") {
 			return nil, d.classify(fmt.Errorf("create network %s: %w", name, err))

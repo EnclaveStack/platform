@@ -16,7 +16,7 @@ import (
 // lost without an error: a TLS database on another machine never got its certificate (L2-017).
 func TestEnsureInputCrossesWhole(t *testing.T) {
 	in := appInput("web")
-	in.Password, in.Recreate = "pw", true
+	in.Password, in.Recreate, in.HasData = "pw", true, true
 	in.ObjectStore = engine.ObjectStore{AccessKey: "a", SecretKey: "s"}
 	in.Placement = engine.Placement{Address: "10.0.0.4"}
 	in.Firewall, in.LoadBalancer, in.CDN, in.Relay = &firewall.Policy{}, &lb.Config{}, &engine.CDNConfig{Upstream: "x:80"}, &engine.Relay{}

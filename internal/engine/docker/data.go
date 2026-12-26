@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/docker/docker/api/types/container"
-	"github.com/docker/docker/api/types/volume"
 	"github.com/docker/go-connections/nat"
 
 	"github.com/enclavestack/platform/internal/domain"
@@ -41,10 +40,8 @@ func (d *Driver) ConfigureBroker(ctx context.Context, cfg engine.BrokerConfig) (
 		if err := d.remove(ctx, engine.BrokerName); err != nil {
 			return engine.BrokerStatus{}, err
 		}
-		vctx, cancel := context.WithTimeout(ctx, stepTimeout)
-		defer cancel()
-		if err := d.cli.VolumeRemove(vctx, engine.BrokerVolume, true); err != nil && !isNotFound(err) {
-			return engine.BrokerStatus{}, d.classify(fmt.Errorf("remove broker volume: %w", err))
+		if err := d.removeVolume(ctx, engine.BrokerVolume); err != nil {
+			return engine.BrokerStatus{}, err
 		}
 		d.brokerConf = nil
 		return d.brokerStatus(ctx), nil
@@ -101,11 +98,8 @@ func (d *Driver) createBroker(ctx context.Context, hostPortWanted int) error {
 	if err := d.ensureImage(ctx, d.opts.BrokerImage, false); err != nil {
 		return err
 	}
-	vctx, cancel := context.WithTimeout(ctx, stepTimeout)
-	_, err := d.cli.VolumeCreate(vctx, volume.CreateOptions{Name: engine.BrokerVolume, Labels: map[string]string{LabelManaged: "true"}})
-	cancel()
-	if err != nil {
-		return d.classify(fmt.Errorf("create broker volume: %w", err))
+	if err := d.createVolume(ctx, engine.BrokerVolume, nil); err != nil {
+		return err
 	}
 	port := nat.Port(strconv.Itoa(engine.BrokerPort) + "/tcp")
 	hp, err := d.hostPortFor(hostPortWanted)
@@ -115,8 +109,9 @@ func (d *Driver) createBroker(ctx context.Context, hostPortWanted int) error {
 	cfg := &container.Config{Image: d.opts.BrokerImage, Cmd: []string{"-c", brokerConfigDir + "/" + brokerConfigFile},
 		Labels: map[string]string{LabelManaged: "true", LabelKind: "system"}, ExposedPorts: nat.PortSet{port: {}}}
 	host := &container.HostConfig{RestartPolicy: container.RestartPolicy{Name: container.RestartPolicyUnlessStopped},
-		Resources: container.Resources{Memory: brokerMemoryMiB << 20}, Binds: []string{engine.BrokerVolume + ":/data"},
+		Resources: dataLimits(brokerMemoryMiB), Binds: []string{engine.BrokerVolume + ":/data"},
 		PortBindings: nat.PortMap{port: {{HostIP: d.opts.PublishAddress, HostPort: hp}}}} // never the monitoring port
+	restrict(host, false)
 	netCfg, err := d.systemNetworking(ctx, engine.BrokerName)
 	if err != nil {
 		return err
@@ -208,7 +203,8 @@ func (d *Driver) Transcode(ctx context.Context, run engine.TranscodeRun, src io.
 	_ = d.remove(ctx, name) // a leftover of an interrupted attempt
 	cfg := &container.Config{Image: d.opts.TranscodeImage, Entrypoint: []string{"/bin/sh", "-c"}, Cmd: []string{transcode.Script(run.InputName, transcode.Outputs{Presets: run.Presets, Renditions: run.Renditions, HLS: run.HLS})},
 		Labels: map[string]string{LabelManaged: "true", LabelResourceID: run.ResourceID, LabelKind: "transcode", LabelRun: run.RunID}}
-	host := &container.HostConfig{NetworkMode: "none", Resources: container.Resources{Memory: int64(run.MemoryMiB) << 20}}
+	host := &container.HostConfig{NetworkMode: "none", Resources: d.appLimits(ctx, run.MemoryMiB, 0)}
+	restrict(host, false)
 	cctx, cancel := context.WithTimeout(ctx, stepTimeout)
 	created, err := d.cli.ContainerCreate(cctx, cfg, host, nil, nil, name)
 	cancel()

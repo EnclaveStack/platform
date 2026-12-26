@@ -6,7 +6,7 @@
 | Document ID | L3-002-console-api-contract-v1 |
 | Layer | L3 — Architecture |
 | Status | Draft |
-| Version | v30 |
+| Version | v31 |
 | Created | 2026-10-20 |
 | Last Updated | 2026-12-26 |
 | Owner | Soupler |
@@ -1752,6 +1752,31 @@ It is filled in once, when a container starts; responses, events and the resourc
 
 A closed laptop lid still sleeps. The service starts at login, not at power-on; on Linux `loginctl enable-linger` starts it with the computer. Docker has to start by itself too.
 
+## 20 · Isolation and data protection (`L2-018`)
+
+### 20.1 Limits (`app`, `job`, `function`)
+
+| Field | Type | Rule |
+|---|---|---|
+| `spec.cpus` | number | 0.1–64 processors for each container; 0 or absent is no limit. Outside it: `400 VALIDATION_FAILED`, `OUT_OF_RANGE` on `spec.cpus`. More than the machine has means all of them |
+| `spec.dockerPermissions` | boolean, default `false` | Keep the permissions Docker gives a container by default |
+
+Changing either is a new generation: an app gets a new revision, a job or function uses it from the next run.
+
+### 20.2 Projects
+
+`Project.isolated` (read) is `true` when the project has a network of its own. It is set when the project is made and never changes. `Network.cidr` can't overlap a range a project uses (`400`, `NOT_ALLOWED` on `spec.cidr`).
+
+### 20.3 Data that is gone
+
+A database, cache, search service, volume or bucket whose data volume disappeared goes to `failed`, with the output `dataGone: true` and a message that names the ways on. `reconcile` fails the same way.
+
+`POST /resources/{id}/actions/start-empty` makes it again without its data and answers `202` with the resource in `updating`. For a bucket it covers every bucket, because they share one volume. A resource that didn't fail for this reason answers `409 ACTION_NOT_SUPPORTED`.
+
+### 20.4 Deleting in a live project
+
+`DELETE /resources/{id}` answers `409 PROJECT_LIVE` for a database, cache, search service, volume or bucket in a project with `live: true`, and for a stack that has one. A bucket outside EnclaveStack and a preview's own data are not covered.
+
 ## Version history
 
 | Version | Date | Author | Summary of changes |
@@ -1786,3 +1811,4 @@ A closed laptop lid still sleeps. The service starts at login, not at power-on; 
 | v28 | 2026-10-26 | Soupler | §18 v0.10: functions, invoke and topic targets; previews and Git webhooks; the standby and fencing; database TLS, exposed and setup scripts; volume backups; event alerts; five connections; four error codes (L2-016) |
 | v29 | 2026-12-25 | Soupler | §19: portable environments, phase 1: cache `mode`, `imageCredentialsSecret`, `beforeDeploy`; phase 2: control-plane and encrypted backups, buckets outside EnclaveStack; phase 3: a project's state and live mark, names that follow it, copies of data, the app file and its commands (`L2-017`) |
 | v30 | 2026-12-26 | Soupler | §19 as built: one variable per environment, `--not-live`, dumps of a stopped project, the server as a service |
+| v31 | 2026-12-26 | Soupler | §20 isolation and data protection: `cpus`, `dockerPermissions`, `isolated`, `start-empty`, deletes in a live project (`L2-018`) |

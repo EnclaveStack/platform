@@ -38,7 +38,8 @@ func (d *Driver) beforeDeploy(ctx context.Context, in engine.EnsureInput, spec a
 	cfg := &container.Config{Image: image, Env: p.env, Cmd: b.Command,
 		Labels: map[string]string{LabelManaged: "true", LabelResourceID: in.Resource.ID, LabelKind: kindBeforeDeploy, LabelRun: name}}
 	// As a job's run: no restart policy, no published port, never privileged, no host mounts (L3-006 §2).
-	host := &container.HostConfig{Resources: container.Resources{Memory: int64(p.memoryMiB) << 20}, Mounts: volumeMounts(p.mounts)}
+	host := &container.HostConfig{Resources: d.appLimits(ctx, p.memoryMiB, p.cpus), Mounts: volumeMounts(p.mounts)}
+	restrict(host, p.dockerPerms)
 	netCfg, err := d.endpoint(ctx, p.placement, nil)
 	if err != nil {
 		return err

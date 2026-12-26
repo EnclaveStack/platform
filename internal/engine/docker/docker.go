@@ -26,7 +26,6 @@ import (
 	"github.com/docker/docker/api/types/image"
 	"github.com/docker/docker/api/types/network"
 	dockerregistry "github.com/docker/docker/api/types/registry"
-	"github.com/docker/docker/api/types/volume"
 	"github.com/docker/docker/client"
 	"github.com/docker/docker/pkg/stdcopy"
 	"github.com/docker/go-connections/nat"
@@ -108,15 +107,15 @@ type Driver struct {
 	addrMu   sync.Mutex
 	reserved map[string]time.Time // "<network>/<address>" handed out to a container not yet started
 
-	fwMu           sync.Mutex
-	applied        map[string]appliedRules // container ID → the rules loaded into it (ADR-021)
-	imgMu          sync.Mutex
-	netfilterReady bool
-	vmlinkReady    bool
-	meshReady      bool
+	fwMu    sync.Mutex
+	applied map[string]appliedRules // container ID → the rules loaded into it (ADR-021)
+	imgMu   sync.Mutex
 
 	meshMu sync.Mutex
 	mesh   *meshState // the last mesh configuration (ADR-045); nil with one machine
+
+	keeperMu      sync.Mutex
+	keeperChecked time.Time // when the drift check last looked at the keeper (ADR-070)
 
 	brokerMu   sync.Mutex
 	brokerConf []byte // the configuration last written into the broker (ADR-029)
@@ -217,11 +216,16 @@ type plan struct {
 	privateFiles map[string]map[string][]byte
 	fileOwner    int
 	exposed      bool
+	// What the container may use and do (ADR-069).
+	cpus        float64
+	app         bool // an app's limits, not a data service's
+	dockerPerms bool
+	hasData     bool // its volume must be there (ADR-071)
 }
 
 func (d *Driver) planFor(in engine.EnsureInput) (plan, error) {
 	p, err := d.basePlan(in)
-	p.placement, p.mounts = in.Placement, in.Mounts
+	p.placement, p.mounts, p.hasData = in.Placement, in.Mounts, in.HasData
 	return p, err
 }
 
@@ -249,7 +253,8 @@ func (d *Driver) basePlan(in engine.EnsureInput) (plan, error) {
 		for k, v := range in.Env {
 			env = append(env, k+"="+v)
 		}
-		return plan{image: s.Image, cmd: s.Command, env: env, port: s.Port, publish: s.Publish, memoryMiB: s.MemoryMiB}, nil
+		return plan{image: s.Image, cmd: s.Command, env: env, port: s.Port, publish: s.Publish, memoryMiB: s.MemoryMiB,
+			cpus: s.CPUs, app: true, dockerPerms: s.DockerPermissions}, nil
 	}
 	return plan{}, engine.Permanent(fmt.Errorf("the docker driver has no plan for a %s", r.Kind))
 }
@@ -546,9 +551,13 @@ func (d *Driver) create(ctx context.Context, r *domain.Resource, name, alias str
 	host := &container.HostConfig{
 		RestartPolicy: container.RestartPolicy{Name: container.RestartPolicyUnlessStopped},
 		PortBindings:  nat.PortMap{},
-		Resources:     container.Resources{Memory: int64(p.memoryMiB) << 20},
+		Resources:     dataLimits(p.memoryMiB),
 		// Never privileged, never host network, never host mounts (L3-006 §2).
 	}
+	if p.app {
+		host.Resources = d.appLimits(ctx, p.memoryMiB, p.cpus)
+	}
+	restrict(host, p.dockerPerms)
 	for _, cp := range append([]int{p.port}, p.extraPorts...) {
 		if cp <= 0 {
 			continue
@@ -572,11 +581,8 @@ func (d *Driver) create(ctx context.Context, r *domain.Resource, name, alias str
 	}
 	if p.mount != "" {
 		vol := engine.VolumeName(r)
-		vctx, cancel := context.WithTimeout(ctx, stepTimeout)
-		_, err := d.cli.VolumeCreate(vctx, volume.CreateOptions{Name: vol, Labels: map[string]string{LabelManaged: "true", LabelResourceID: r.ID}})
-		cancel()
-		if err != nil {
-			return d.classify(fmt.Errorf("create volume %s: %w", vol, err))
+		if err := d.dataVolume(ctx, engine.EnsureInput{Resource: r, HasData: p.hasData}, vol); err != nil {
+			return err
 		}
 		host.Binds = []string{vol + ":" + p.mount}
 	}
@@ -743,16 +749,12 @@ func (d *Driver) Delete(ctx context.Context, r *domain.Resource, store engine.Ob
 	if err := d.remove(ctx, engine.ContainerName(r)); err != nil {
 		return err
 	}
-	vctx, cancel := context.WithTimeout(ctx, stepTimeout)
-	defer cancel()
-	if err := d.cli.VolumeRemove(vctx, engine.VolumeName(r), true); err != nil && !cerrdefs.IsNotFound(err) {
-		return d.classify(fmt.Errorf("remove volume: %w", err))
-	}
-	return nil
+	return d.removeVolume(ctx, engine.VolumeName(r))
 }
 
 // Health implements engine.Driver.
 func (d *Driver) Health(ctx context.Context, r *domain.Resource, store engine.ObjectStore) (engine.Health, error) {
+	d.checkKeeper(ctx)
 	if r.Kind == api.KindBucket {
 		return d.bucketHealth(ctx, r, store)
 	}

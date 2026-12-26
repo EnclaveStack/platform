@@ -6,7 +6,7 @@
 | Document ID | L1-002-coolify-study-and-service-roadmap-v1 |
 | Layer | L1 — Vision & Strategy |
 | Status | Draft |
-| Version | v14 |
+| Version | v15 |
 | Created | 2026-10-20 |
 | Last Updated | 2026-12-26 |
 | Owner | Soupler |
@@ -103,6 +103,7 @@ Each phase adds resource kinds that work in all three surfaces (console, CLI, Op
 | **v0.11: bring a product from another cloud** (built) | environments in one app file: up, stop, copy and switch | Multi-account environments, RDS snapshot copies, Blue/Green | Projects per environment, Database Migration Service | projects (v0.7), backups (v0.3) (`L2-017`) |
 | | durable caches, private images (Amazon ECR included), a command before each deploy, buckets that stay at another provider, an encrypted backup of EnclaveStack itself, dumps to and from other databases | MemoryDB, ECR, ECS one-off tasks, S3, AWS Backup | Memorystore, Artifact Registry, Cloud Run jobs | caches and buckets (v0.2), backups (v0.3) |
 | | the server as a service that keeps its computer awake | — | — | — |
+| | a network per project, CPU and process limits, data that survives a Docker clean-up, no deletes in a live project | VPC per account, task limits, deletion protection | VPC per project, deletion protection | projects (v0.7), networks (v0.4) (`L2-018`) |
 
 The catalogue (3.1) does not depend on later phases. It can start as soon as v0.3 lands, because entries only compose kinds that already exist.
 
@@ -143,3 +144,4 @@ The catalogue (3.1) does not depend on later phases. It can start as soon as v0.
 | v12 | 2026-10-24 | Soupler | v0.9 specified: public access (`L2-014`): tunnels, public domains, the gate, edge machines |
 | v13 | 2026-10-26 | Soupler | v0.3 – v0.9 marked released in 0.9.0; function moved to v0.10; v0.10 specified (`L2-016`) |
 | v14 | 2026-12-26 | Soupler | v0.10 released; v0.11 (portable environments, `L2-017`) built |
+| v15 | 2026-12-26 | Soupler | v0.11: a network per project, limits, protection of data (`L2-018`) |

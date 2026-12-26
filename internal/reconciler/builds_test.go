@@ -103,6 +103,15 @@ func TestSourceAppBuildsSkipsRebuildsAndKeepsTwoImages(t *testing.T) {
 		t.Errorf("drift repair changed the build: %v", app.Outputs)
 	}
 
+	// Docker's clean-up took the built image: the same commit is built again, not the newer one.
+	env.Fake.LoseImages()
+	env.Fake.Kill(app.ID)
+	waitFor(t, 15*time.Second, func() bool { return len(env.Fake.BuiltImages(app.ID)) == 1 })
+	app = waitPhase(t, c, app.ID, api.PhaseReady)
+	if app.Outputs["builtCommit"] != third || app.Outputs["lastBuild"] != "succeeded" {
+		t.Errorf("after the image was lost: %v", app.Outputs)
+	}
+
 	// Deleting the app removes its built images.
 	if _, err := c.DeleteResource(ctx, app.ID, nil); err != nil {
 		t.Fatal(err)

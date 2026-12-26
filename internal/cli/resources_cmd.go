@@ -295,7 +295,7 @@ func (a *app) delete(ctx context.Context, kind api.Kind, name string, yes, wait 
 		return err
 	}
 	warning := fmt.Sprintf("Delete the %s %s?", kind, name)
-	if kind == api.KindDatabase || kind == api.KindCache || kind == api.KindBucket {
+	if kind.KeepsData() {
 		warning = fmt.Sprintf("Delete the %s %s and all of its data? This cannot be undone.", kind, name)
 	}
 	if kind == api.KindBackup {
@@ -470,6 +470,7 @@ func (a *app) create(ctx context.Context, kind api.Kind, name string, spec any, 
 	if !wait {
 		fmt.Fprintf(a.io.Err, "Creating %s %s. Follow it with: enclave get %s %s\n", kind, name, kind, name)
 	}
+	a.warnMemory(ctx, c)
 	return a.finish(ctx, c, r, wait)
 }
 
@@ -490,6 +491,7 @@ func (a *app) update(ctx context.Context, kind api.Kind, name string, patch map[
 	if err != nil {
 		return err
 	}
+	a.warnMemory(ctx, c)
 	return a.finish(ctx, c, r, wait)
 }
 
@@ -765,6 +767,7 @@ func (a *app) domainCmd() *cobra.Command {
 
 // jobFlags are shared by job create and job update.
 type jobFlags struct {
+	limits                                 limitFlags
 	schedule, zone, target, image, overlap string
 	timeout                                time.Duration
 	memory                                 int
@@ -785,6 +788,7 @@ func (f *jobFlags) bind(cmd *cobra.Command) {
 	cmd.Flags().StringVar(&f.overlap, "overlap", "", "forbid (default: skip a run while one is going) or allow")
 	cmd.Flags().DurationVar(&f.timeout, "run-timeout", 0, "stop a run after this long (1s–24h, default 1h)")
 	cmd.Flags().IntVar(&f.memory, "memory", 0, "memory limit in MiB (64–16384, default 256)")
+	f.limits.bind(cmd)
 	cmd.Flags().StringArrayVar(&f.env, "env", nil, "environment variable KEY=VALUE (repeatable)")
 	cmd.Flags().StringArrayVar(&f.secretEnv, "secret-env", nil, "environment variable from a secret KEY=SECRET_NAME (repeatable)")
 	cmd.Flags().BoolVar(&f.wait, "wait", false, "wait until ready")
@@ -898,7 +902,7 @@ func (a *app) jobCmd() *cobra.Command {
 				return err
 			}
 			spec := api.JobSpec{Schedule: cf.schedule, TimeZone: cf.zone, App: cf.target, Image: cf.image, Command: args[1:], Env: env,
-				SecretEnv: senv, TimeoutSeconds: int(cf.timeout.Seconds()), Overlap: cf.overlap, MemoryMiB: cf.memory, Network: cf.place.network, Subnet: cf.place.subnet, Placed: cf.place.placed(),
+				SecretEnv: senv, TimeoutSeconds: int(cf.timeout.Seconds()), Overlap: cf.overlap, MemoryMiB: cf.memory, ContainerLimits: cf.limits.limits(), Network: cf.place.network, Subnet: cf.place.subnet, Placed: cf.place.placed(),
 				Volumes: mounts, BucketAccess: buckets, ImageCredentialsSecret: cf.imageCreds}
 			return a.create(cmd.Context(), api.KindJob, args[0], spec, cf.wait)
 		},
@@ -927,6 +931,7 @@ func (a *app) jobCmd() *cobra.Command {
 			if ch("memory") {
 				patch["memoryMiB"] = uf.memory
 			}
+			uf.limits.patch(ch, patch)
 			if ch("env") {
 				env, err := parsePairs("env", uf.env)
 				if err != nil {
@@ -1270,6 +1275,7 @@ func nilIfZeroInt(n int) any {
 
 // appFlags are shared by app create and app update.
 type appFlags struct {
+	limits    limitFlags
 	image     string
 	port      int
 	env       []string
@@ -1371,6 +1377,7 @@ func (f *appFlags) bind(cmd *cobra.Command) {
 	cmd.Flags().StringArrayVar(&f.command, "command", nil, "command argument (repeatable, replaces the image's command)")
 	cmd.Flags().BoolVar(&f.publish, "publish", false, "publish the port on the host")
 	cmd.Flags().IntVar(&f.memory, "memory", 0, "memory limit in MiB (64–16384, default 256)")
+	f.limits.bind(cmd)
 	cmd.Flags().BoolVar(&f.wait, "wait", false, "wait until ready")
 	cmd.Flags().StringVar(&f.strategy, "strategy", "", "deploy strategy: rolling (default) or recreate")
 	cmd.Flags().StringVar(&f.health, "health", "", "health check: http:/PATH, tcp, tcp:PORT, cmd:COMMAND or none")
@@ -1474,7 +1481,7 @@ func (a *app) appCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			spec := api.AppSpec{Image: cf.image, Source: src, Port: cf.port, Env: env, SecretEnv: senv, Command: cf.command, Publish: cf.publish, MemoryMiB: cf.memory,
+			spec := api.AppSpec{Image: cf.image, Source: src, Port: cf.port, Env: env, SecretEnv: senv, Command: cf.command, Publish: cf.publish, MemoryMiB: cf.memory, ContainerLimits: cf.limits.limits(),
 				Strategy: cf.strategy, HealthCheck: hc, Replicas: cf.replicas, Network: cf.place.network, Subnet: cf.place.subnet, Volumes: mounts, BucketAccess: buckets, Placed: cf.place.placed(),
 				Previews: cf.previews.previews(ch, nil), ImageCredentialsSecret: cf.imageCreds, BeforeDeploy: before}
 			return a.create(cmd.Context(), api.KindApp, args[0], spec, cf.wait)
@@ -1532,6 +1539,7 @@ func (a *app) appCmd() *cobra.Command {
 			if ch("memory") {
 				patch["memoryMiB"] = uf.memory
 			}
+			uf.limits.patch(ch, patch)
 			if ch("command") {
 				patch["command"] = uf.command
 			}

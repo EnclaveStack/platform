@@ -35,6 +35,7 @@ type wireInput struct {
 	Relay        *engine.Relay         `json:",omitempty"`
 	TLS          *engine.TLSFiles      `json:",omitempty"`
 	Registry     *registry.Credentials `json:",omitempty"`
+	HasData      bool                  `json:",omitempty"`
 }
 
 func toWireInput(in engine.EnsureInput) (wireInput, error) {
@@ -45,7 +46,7 @@ func toWireInput(in engine.EnsureInput) (wireInput, error) {
 	return wireInput{Resource: bare(in.Resource), Spec: spec, Env: in.Env, Password: in.Password, ObjectStore: in.ObjectStore,
 		Recreate: in.Recreate, Revision: in.Revision, Placement: in.Placement, Firewall: in.Firewall, LoadBalancer: in.LoadBalancer,
 		HasStarted: in.Started != nil, Mounts: in.Mounts, HostPorts: in.HostPorts, CDN: in.CDN, Relay: in.Relay,
-		TLS: in.TLS, Registry: in.Registry}, nil
+		TLS: in.TLS, Registry: in.Registry, HasData: in.HasData}, nil
 }
 
 func (w wireInput) input() (engine.EnsureInput, error) {
@@ -58,7 +59,7 @@ func (w wireInput) input() (engine.EnsureInput, error) {
 	}
 	return engine.EnsureInput{Resource: w.Resource, Spec: spec, Env: w.Env, Password: w.Password, ObjectStore: w.ObjectStore,
 		Recreate: w.Recreate, Revision: w.Revision, Placement: w.Placement, Firewall: w.Firewall, LoadBalancer: w.LoadBalancer,
-		Mounts: w.Mounts, HostPorts: w.HostPorts, CDN: w.CDN, Relay: w.Relay, TLS: w.TLS, Registry: w.Registry}, nil
+		Mounts: w.Mounts, HostPorts: w.HostPorts, CDN: w.CDN, Relay: w.Relay, TLS: w.TLS, Registry: w.Registry, HasData: w.HasData}, nil
 }
 
 // bare is a resource without its secret ciphertext: the agent never needs it.

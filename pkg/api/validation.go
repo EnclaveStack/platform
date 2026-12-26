@@ -491,6 +491,7 @@ func validateApp(s AppSpec) []FieldError {
 	if s.MemoryMiB < AppMemoryMinMiB || s.MemoryMiB > AppMemoryMaxMiB {
 		errs = append(errs, FieldError{Field: "spec.memoryMiB", Code: FieldOutOfRange, Message: fmt.Sprintf("Use %d–%d MiB.", AppMemoryMinMiB, AppMemoryMaxMiB)})
 	}
+	errs = append(errs, s.ContainerLimits.validate()...)
 	errs = append(errs, validateCommand(s.Command)...)
 	if !slices.Contains(Strategies, s.Strategy) {
 		errs = append(errs, FieldError{Field: "spec.strategy", Code: FieldNotAllowed, Message: "Choose rolling or recreate."})
@@ -687,6 +688,7 @@ func validateJob(s JobSpec) []FieldError {
 	if s.MemoryMiB < AppMemoryMinMiB || s.MemoryMiB > AppMemoryMaxMiB {
 		errs = append(errs, FieldError{Field: "spec.memoryMiB", Code: FieldOutOfRange, Message: fmt.Sprintf("Use %d–%d MiB.", AppMemoryMinMiB, AppMemoryMaxMiB)})
 	}
+	errs = append(errs, s.ContainerLimits.validate()...)
 	if s.App != "" && s.Network != "" {
 		errs = append(errs, FieldError{Field: "spec.network", Code: FieldNotAllowed, Message: "A job that runs with an app's image runs in that app's network."})
 	} else {

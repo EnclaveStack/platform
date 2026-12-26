@@ -197,6 +197,7 @@ Then, from the repo: `make tofu DIR=path/to/that/folder CMD=plan` to see what wo
 | **Secrets** | Encrypted values your apps get as environment variables, or read from Vault, 1Password, AWS, Doppler or Infisical | Secrets Manager |
 | **Domains** | Hostnames with automatic HTTPS (Let's Encrypt, or a local CA) | ALB + ACM |
 | **Environments** | One file for your whole product; `enclave up`, `stop`, `copy` and `switch` bring it up anywhere, turn it off, copy its data with personal details masked, and move production | CloudFormation + DMS |
+| **Projects** | One per product, each with its own names, people and private network. Limits on memory, processor and processes keep one app from slowing the others; Docker's clean-up commands can't remove your data | Accounts + VPC |
 | **Jobs and backups** | Scheduled commands, and scheduled copies of databases, caches, volumes' files and EnclaveStack itself, encrypted if you like, with one-click restore | EventBridge + AWS Backup |
 | **Networks and firewalls** | Private networks with subnets and private DNS, and allow rules between resources | VPC + security groups |
 | **Load balancers and DNS** | HTTP or TCP balancing across replicas, and DNS zones and records at Cloudflare or Route 53 | ELB + Route 53 |
@@ -321,7 +322,7 @@ You describe what you want, and the **control plane** stores it. A **reconciler*
 | v0.8 | Many machines, moving resources and the catalogue | Built |
 | v0.9 | Public access (tunnels, the gate, edge machines), connections (Supabase) and installing without building | Released as 0.9.0 |
 | v0.10 | Functions, deploy on push and previews, a standby that takes over, database TLS and setup scripts, volume backups, event alerts, and connections for Neon, Firebase, Auth0, Clerk and Sentry | Released as 0.10.0 |
-| v0.11 | Bring a product from another cloud: environments in one file, copies and switches, durable caches, private images, a command before each deploy, buckets that stay at AWS, a backup of EnclaveStack itself, and a server that stays on | Built, not released |
+| v0.11 | Bring a product from another cloud: environments in one file, copies and switches, durable caches, private images, a command before each deploy, buckets that stay at AWS, a backup of EnclaveStack itself, and a server that stays on. A private network per project, limits per app, and data that survives a Docker clean-up | Built, not released |
 
 Everything above is tested on all three surfaces and on real Docker. Not yet tried by hand:
 - two physical computers joined over a network, including a standby taking over;

@@ -6,6 +6,7 @@ import (
 	"maps"
 
 	"github.com/hashicorp/terraform-plugin-framework-timeouts/resource/timeouts"
+	"github.com/hashicorp/terraform-plugin-framework-validators/float64validator"
 	"github.com/hashicorp/terraform-plugin-framework-validators/int64validator"
 	"github.com/hashicorp/terraform-plugin-framework-validators/resourcevalidator"
 	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
@@ -28,15 +29,16 @@ type appModel struct {
 	Name    types.String `tfsdk:"name"`
 	Project types.String `tfsdk:"project"`
 	placementModel
-	Image        types.String       `tfsdk:"image"`
-	Source       *sourceGitModel    `tfsdk:"source"`
-	BuiltCommit  types.String       `tfsdk:"built_commit"`
-	Port         types.Int64        `tfsdk:"port"`
-	Command      types.List         `tfsdk:"command"`
-	Env          types.Map          `tfsdk:"env"`
-	SecretEnv    types.Map          `tfsdk:"secret_env"`
-	Publish      types.Bool         `tfsdk:"publish"`
-	MemoryMiB    types.Int64        `tfsdk:"memory_mib"`
+	Image       types.String    `tfsdk:"image"`
+	Source      *sourceGitModel `tfsdk:"source"`
+	BuiltCommit types.String    `tfsdk:"built_commit"`
+	Port        types.Int64     `tfsdk:"port"`
+	Command     types.List      `tfsdk:"command"`
+	Env         types.Map       `tfsdk:"env"`
+	SecretEnv   types.Map       `tfsdk:"secret_env"`
+	Publish     types.Bool      `tfsdk:"publish"`
+	MemoryMiB   types.Int64     `tfsdk:"memory_mib"`
+	limitsModel
 	Host         types.String       `tfsdk:"host"`
 	HostPort     types.Int64        `tfsdk:"host_port"`
 	InternalHost types.String       `tfsdk:"internal_host"`
@@ -179,6 +181,10 @@ func (r *appResource) Schema(ctx context.Context, _ resource.SchemaRequest, resp
 				Description: "Publish the port on the host (requires port)."},
 			"memory_mib": schema.Int64Attribute{Optional: true, Computed: true, Default: int64default.StaticInt64(api.AppMemoryDefaultMiB),
 				Description: "Memory limit in MiB (64–16384).", Validators: []validator.Int64{int64validator.Between(api.AppMemoryMinMiB, api.AppMemoryMaxMiB)}},
+			"cpus": schema.Float64Attribute{Optional: true, Description: "Most processors each container may use (0.1–64). Leave it out for no limit.",
+				Validators: []validator.Float64{float64validator.Between(api.CPUsMin, api.CPUsMax)}},
+			"docker_permissions": schema.BoolAttribute{Optional: true, Computed: true, Default: booldefault.StaticBool(false),
+				Description: "Keep Docker's default permissions, for an image that uses sudo."},
 			"host":          schema.StringAttribute{Computed: true, Description: "Host to reach a published app from this machine."},
 			"host_port":     schema.Int64Attribute{Computed: true, Description: "Port to reach a published app from this machine."},
 			"internal_host": stableString("Host other apps use on the EnclaveStack network."),
@@ -229,7 +235,7 @@ func (r *appResource) Schema(ctx context.Context, _ resource.SchemaRequest, resp
 
 func (m *appModel) spec(ctx context.Context) (api.AppSpec, diag.Diagnostics) {
 	var diags diag.Diagnostics
-	s := api.AppSpec{Image: m.Image.ValueString(), Port: int(m.Port.ValueInt64()), Publish: m.Publish.ValueBool(), MemoryMiB: int(m.MemoryMiB.ValueInt64()),
+	s := api.AppSpec{Image: m.Image.ValueString(), Port: int(m.Port.ValueInt64()), Publish: m.Publish.ValueBool(), MemoryMiB: int(m.MemoryMiB.ValueInt64()), ContainerLimits: m.limits(),
 		Network: m.Network.ValueString(), Subnet: m.Subnet.ValueString(), Replicas: int(m.Replicas.ValueInt64()), Volumes: mountsOf(m.Volumes), BucketAccess: grantsOf(m.BucketAccess), Placed: m.placed()}
 	if g := m.Source; g != nil {
 		s.Source = &api.GitSource{Git: g.Git.ValueString(), Ref: g.Ref.ValueString(), Dockerfile: g.Dockerfile.ValueString(), Context: g.Context.ValueString(),
@@ -362,6 +368,7 @@ func (m *appModel) fill(r api.Resource) {
 		m.Port = types.Int64Value(int64(s.Port))
 	}
 	m.Publish, m.MemoryMiB = types.BoolValue(s.Publish), types.Int64Value(int64(s.MemoryMiB))
+	m.fillLimits(s.ContainerLimits)
 	m.Command = listOrNull(s.Command, m.Command)
 	m.Env = mapOrNull(s.Env, m.Env)
 	m.SecretEnv = mapOrNull(s.SecretEnv, m.SecretEnv)
@@ -458,7 +465,7 @@ func (r *appResource) Update(ctx context.Context, req resource.UpdateRequest, re
 		return
 	}
 	// Send the whole spec: the API replaces present fields and clears the ones set to null.
-	patch := map[string]any{"image": nilIfEmptyString(spec.Image), "source": spec.Source, "publish": spec.Publish, "memoryMiB": spec.MemoryMiB,
+	patch := map[string]any{"image": nilIfEmptyString(spec.Image), "source": spec.Source, "publish": spec.Publish, "memoryMiB": spec.MemoryMiB, "cpus": plan.CPUs.ValueFloat64(), "dockerPermissions": plan.DockerPermissions.ValueBool(),
 		"port": nilIfZero(spec.Port), "command": nilIfEmpty(spec.Command), "env": nilIfEmptyMap(spec.Env), "secretEnv": nilIfEmptyMap(spec.SecretEnv),
 		"strategy": spec.Strategy, "healthCheck": spec.HealthCheck, // a nil check encodes as null: cleared
 		"network": nilIfEmptyString(spec.Network), "subnet": nilIfEmptyString(spec.Subnet), "replicas": spec.Replicas, "volumes": nilIfNoMounts(spec.Volumes),

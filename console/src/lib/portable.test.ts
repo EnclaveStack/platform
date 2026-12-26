@@ -92,4 +92,17 @@ describe('control-plane backups and outside buckets (L2-017)', () => {
     expect(tofuBlock(media)).not.toContain('versioning');
     expect(cliCommand(res('bucket', 'local', { versioning: true }))).toBe('enclave bucket create local --versioning --wait');
   });
+
+  it('limits processors and permissions (L2-018)', () => {
+    const limits = { cpus: 0.5, dockerPermissions: true };
+    for (const [kind, spec] of [['app', { image: 'a', ...limits }], ['function', { image: 'a', ...limits }], ['job', { schedule: '@daily', image: 'a', ...limits }]] as const) {
+      const check = kind === 'app' ? validateApp : kind === 'job' ? validateJob : validateFunction;
+      expect(check(spec as never)).toEqual({});
+      expect(fields(check({ ...spec, cpus: 0 } as never))).toBe('');
+      for (const cpus of [-1, 0.05, 65, NaN]) expect(fields(check({ ...spec, cpus } as never))).toBe('spec.cpus');
+      expect(cliCommand(res(kind, 'web', spec))).toMatch(/--cpus 0\.5 \\\n {2}--docker-permissions/);
+      expect(tofuBlock(res(kind, 'web', spec))).toMatch(/cpus = 0\.5\n {2}docker_permissions = true/);
+      expect(cliCommand(res(kind, 'web', { ...spec, cpus: 0, dockerPermissions: false }))).not.toMatch(/--cpus|--docker/);
+    }
+  });
 });

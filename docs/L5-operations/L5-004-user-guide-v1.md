@@ -6,7 +6,7 @@
 | Document ID | L5-004-user-guide-v1 |
 | Layer | L5 — Operations |
 | Status | Draft |
-| Version | v11 |
+| Version | v12 |
 | Created | 2026-10-23 |
 | Last Updated | 2026-12-26 |
 | Owner | Soupler |
@@ -230,7 +230,7 @@ The console is the page you just opened. Its left side lists everything EnclaveS
 
 **See how to use it.** A ready resource's page shows its connection details: the host and port to use from your own computer, the host and port to use from another EnclaveStack app (§9), the user, and the name of the secret that holds the password. It also has tabs for logs, events and (for most kinds) metrics, and buttons such as Restart and Delete.
 
-**Projects.** The menu at the top of the left side chooses the project you are working in. A project is a separate set of names: you can have a database called `orders` in two projects. "All projects" shows everything.
+**Projects.** The menu at the top of the left side chooses the project you are working in. A project is a separate set of names: you can have a database called `orders` in two projects. A new project also has a private network of its own (§19.1). "All projects" shows everything.
 
 **Find anything.** Press ⌘K (Mac) or Ctrl+K and type a name.
 
@@ -714,7 +714,20 @@ In the console these are **Renditions**, **HLS ladder** and **Notify when a file
 | `~/.enclave-opentofu-token` | The token `make tofu` reuses | Yes (it makes a new one) |
 | `~/.tofurc.enclave` | Tells OpenTofu where the plug-in is | Yes (`make tofu` rewrites it) |
 | `<repo>/build/` | The programs you built | Yes (rebuilt by `make start`) |
-| Docker containers named `es-…` | Your resources | Delete them through EnclaveStack, not with `docker rm` |
+| Docker containers, volumes and networks named `es-…` | Your resources and their data | Delete them through EnclaveStack, not with `docker rm` |
+
+Apps get no folder on the computer: what EnclaveStack deploys is inside Docker, named by project. Your source code stays wherever you keep it.
+
+| What | Name | Example, in the project `shop` |
+|---|---|---|
+| An app's container | `es-app-<name>.<project>-r<deploy>` | `es-app-api.shop-r3` |
+| Any other container | `es-<kind>-<name>.<project>` | `es-database-orders.shop` |
+| Data | the volume `es-<ID>-data`, or `es-vol-<ID>` for a volume you make | `es-db_4wjbluaux2xjemqt-data` |
+| The project's network | `es-net-_project.<project>` | `es-net-_project.shop` |
+| The address inside it | `<name>.<kind>.<project>.internal` | `orders.database.shop.internal` |
+| What all projects share | `es-system-…` | `es-system-edge` |
+
+In the project `default` the names have no `.<project>`. Two products can use the same names when each has its own project. Containers you run yourself, with `docker compose` for example, keep their names: EnclaveStack only touches what carries its label `enclave.managed`. They do share the computer's ports, memory and disk with it.
 
 ### 10.3 Updating
 
@@ -743,7 +756,7 @@ In this order, so nothing is left running:
 2. **Stop the server** (Ctrl-C).
 3. **Remove the leftovers** you no longer want: `rm -rf ~/.enclave ~/.enclave-demo ~/.config/enclave ~/.enclave-opentofu-token ~/.tofurc.enclave` (this deletes all EnclaveStack data for good).
 4. **Remove the program:** `rm /opt/homebrew/bin/enclave` (or wherever `make install` said it put it; `which enclave` shows it), and delete the repository folder.
-5. **Check Docker**: `docker ps -a --filter label=enclave.managed` should be empty. Anything left there can be removed with `docker rm -f <name>`; `docker network ls --filter label=enclave.managed` and `docker volume ls --filter label=enclave.managed` show networks and volumes.
+5. **Check Docker**: `docker ps -a --filter label=enclave.managed` should be empty. Anything left there can be removed with `docker rm -f <name>`; while volumes are left, a container named `es-system-keeper-…` holds them (§19.3), so remove it before them. `docker network ls --filter label=enclave.managed` and `docker volume ls --filter label=enclave.managed` show networks and volumes.
 
 ## 12 · Troubleshooting
 
@@ -861,6 +874,8 @@ Every page in the console shows a resource's **Details**: each line is a label, 
 | Replicas | How many copies run at once. |
 | Running replicas | How many copies run right now. |
 | Memory | The most memory it may use; past it, it is restarted. |
+| CPU limit | The most processors each container may use. None: whatever is free. |
+| Permissions | Shown when the app keeps the permissions Docker gives by default, for an image that uses sudo. |
 | Max memory | The most memory the cache keeps. |
 | When full | What the cache does at its memory limit: evict keys, or refuse writes and keep every key. |
 | Published | Whether it is reachable from this computer on a fixed port, not only inside EnclaveStack. |
@@ -1679,6 +1694,56 @@ enclave server uninstall                # stops that; the data stays
 - To reach it from the internet, use a relay or a tunnel (§15). Set up backups outside the computer (§18.5).
 - The log is `server.log` in the data folder on a Mac, and `journalctl --user -u enclave-server` on Linux.
 
+## 19 · Keep apps apart and data safe
+
+### 19.1 One project per product
+
+Give each product a project of its own: `enclave project create shop`. A project made with 0.11.0 or later also has **its own private network**. An app in `shop` can't open a connection to anything in `blog`, and the other way round. Domains, tunnels, buckets and queues work as before.
+
+`default`, and projects made with an earlier version, share one network. `enclave project get NAME` says which it is. To move an old project, make a new one and copy into it (§18.8).
+
+This keeps your own apps out of each other's way. It isn't meant for running programs of strangers: containers share the computer's kernel.
+
+### 19.2 Limits, so one app can't slow the others
+
+| | Default | Change it |
+|---|---|---|
+| Memory | 256 MiB for an app | `--memory 512` |
+| Processor | No limit; databases go first when it is full | `--cpus 0.5` (half a processor); `--cpus 0` takes the limit away |
+| Processes and threads | 2,048 per container | Fixed |
+| Permissions | Fewer than Docker's default | `--docker-permissions`, only if an image fails because it uses `sudo` |
+
+```sh
+enclave app create web --image nginx:1.27-alpine --port 80 --cpus 0.5 --memory 256 --wait
+```
+
+In `enclave.yaml` these are `cpus`, `memoryMiB` and `dockerPermissions`; in OpenTofu `cpus`, `memory_mib` and `docker_permissions`.
+
+Limits are ceilings, not what an app uses. If all of them together are above what the machine has, EnclaveStack says so and carries on. Lower some, or give Docker more memory (`colima start --memory 8`), when apps get restarted.
+
+Apps from before 0.11.0 get the new limits and permissions at their next deploy; the upgrade restarts nothing.
+
+### 19.3 What happens if someone cleans up Docker
+
+| Command or event | Your data |
+|---|---|
+| `docker system prune --all`, also with `--volumes` | **Safe**, also while a project is stopped |
+| `docker volume prune --all` | **Safe**. A small container, `es-system-keeper-…`, holds every volume; leave it running |
+| `enclave db delete` in a project marked live | **Refused.** Take the mark away first: `enclave project update shop --live=false` |
+| `docker rm -f` of the keeper and the database, then `docker volume rm` | **Lost** |
+| `colima delete --data`, Docker Desktop's **Clean / Purge data**, a dead disk, a stolen computer | **Lost** |
+
+A clean-up also removes images nothing uses. When a stopped project starts, they are pulled or built again, so its first start takes longer and needs the internet.
+
+Only a backup somewhere else brings back what the last two rows take. Set up both kinds: your databases (§7.4) and EnclaveStack itself (§18.5), to a bucket at another provider.
+
+### 19.4 When data has disappeared
+
+EnclaveStack doesn't start a database again empty as if nothing had happened. It shows **failed** and says that its volume was deleted. Then either:
+
+- **Restore a backup** into a new database: `enclave backup restore nightly --run RUN_ID --new orders-2`, or the backup's page in the console.
+- **Go on without the data**: `enclave start-empty database orders`, or **Start empty** on its page. For a bucket, this covers every bucket on that machine.
+
 ## Version history
 
 | Version | Date | Author | Summary of changes |
@@ -1694,3 +1759,4 @@ enclave server uninstall                # stops that; the data stays
 | v9 | 2026-10-27 | Soupler | §8.9: the OpenTofu plug-in example names release 0.10.0 |
 | v10 | 2026-12-25 | Soupler | §18 move a product here: PostgreSQL 15, durable caches, private images, a command before each deploy, files that stay in S3, control-plane backup and restore, environments in one file: up, stop, copy and switch; §14 rows for them (L2-017) |
 | v11 | 2026-12-26 | Soupler | §18.6 one variable per environment; §18.8 the first day and dumps of a stopped environment; §18.10 keep it running on your own computer |
+| v12 | 2026-12-26 | Soupler | §19 keep apps apart and data safe; §11 removing volumes; §14 CPU limit and permissions (`L2-018`) |

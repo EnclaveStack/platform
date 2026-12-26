@@ -37,20 +37,30 @@ type built struct {
 }
 
 // sourceImage returns the image a source app's next revision runs. fresh (a new generation or a
-// redeploy) resolves the ref again; otherwise the serving image is reused, so drift repair never
-// deploys a new commit by itself.
+// redeploy) resolves the ref again; otherwise the serving image is reused, or built again from the same
+// commit when it is gone, so drift repair never deploys a new commit by itself.
 func (r *Reconciler) sourceImage(ctx context.Context, res *domain.Resource, s api.AppSpec, fresh bool, revision int64, rep engine.Reporter) (*built, error) {
 	g := *s.Source
+	at := g.Ref
 	prevImage, _ := res.Outputs[OutputBuiltImage].(string)
 	prevInputs, _ := res.Outputs[OutputBuiltInputs].(string)
 	prevCommit, _ := res.Outputs[OutputBuiltCommit].(string)
 	if !fresh && prevImage != "" {
-		return &built{image: prevImage, commit: prevCommit, inputs: prevInputs}, nil
+		ok, err := r.Driver.HasImage(ctx, res, prevImage)
+		if err != nil {
+			return nil, err
+		}
+		if ok || prevCommit == "" {
+			return &built{image: prevImage, commit: prevCommit, inputs: prevInputs}, nil
+		}
+		// Someone cleaned up Docker while the app was stopped: build the commit it served again, not a newer one.
+		engine.Note(rep, "The built image was deleted outside EnclaveStack; building it again.")
+		at = prevCommit
 	}
 	if r.Git == nil {
 		return nil, engine.Permanent(errors.New("builds from Git aren't available on this machine"))
 	}
-	repo := build.Repo{URL: g.Git, Ref: g.Ref}
+	repo := build.Repo{URL: g.Git, Ref: at}
 	if g.CredentialsSecret != "" {
 		raw, err := r.secretValue(ctx, res.Project, g.CredentialsSecret)
 		if err != nil {
@@ -62,7 +72,7 @@ func (r *Reconciler) sourceImage(ctx context.Context, res *domain.Resource, s ap
 		}
 		repo.Creds = &creds
 	}
-	engine.Note(rep, fmt.Sprintf("Resolving %s in %s.", g.Ref, g.Git))
+	engine.Note(rep, fmt.Sprintf("Resolving %s in %s.", at, g.Git))
 	commit, err := r.Git.Resolve(ctx, repo)
 	if err != nil {
 		return nil, buildErr(err)

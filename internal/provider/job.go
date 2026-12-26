@@ -6,6 +6,7 @@ import (
 	"maps"
 
 	"github.com/hashicorp/terraform-plugin-framework-timeouts/resource/timeouts"
+	"github.com/hashicorp/terraform-plugin-framework-validators/float64validator"
 	"github.com/hashicorp/terraform-plugin-framework-validators/int64validator"
 	"github.com/hashicorp/terraform-plugin-framework-validators/resourcevalidator"
 	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
@@ -13,6 +14,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/booldefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/int64default"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringdefault"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
@@ -28,16 +30,17 @@ type jobModel struct {
 	Name    types.String `tfsdk:"name"`
 	Project types.String `tfsdk:"project"`
 	placementModel
-	Schedule         types.String       `tfsdk:"schedule"`
-	TimeZone         types.String       `tfsdk:"time_zone"`
-	App              types.String       `tfsdk:"app"`
-	Image            types.String       `tfsdk:"image"`
-	Command          types.List         `tfsdk:"command"`
-	Env              types.Map          `tfsdk:"env"`
-	SecretEnv        types.Map          `tfsdk:"secret_env"`
-	Timeout          types.Int64        `tfsdk:"timeout_seconds"`
-	Overlap          types.String       `tfsdk:"overlap"`
-	MemoryMiB        types.Int64        `tfsdk:"memory_mib"`
+	Schedule  types.String `tfsdk:"schedule"`
+	TimeZone  types.String `tfsdk:"time_zone"`
+	App       types.String `tfsdk:"app"`
+	Image     types.String `tfsdk:"image"`
+	Command   types.List   `tfsdk:"command"`
+	Env       types.Map    `tfsdk:"env"`
+	SecretEnv types.Map    `tfsdk:"secret_env"`
+	Timeout   types.Int64  `tfsdk:"timeout_seconds"`
+	Overlap   types.String `tfsdk:"overlap"`
+	MemoryMiB types.Int64  `tfsdk:"memory_mib"`
+	limitsModel
 	NextRunAt        types.String       `tfsdk:"next_run_at"`
 	LastRunStatus    types.String       `tfsdk:"last_run_status"`
 	Network          types.String       `tfsdk:"network"`
@@ -89,6 +92,10 @@ func (r *jobResource) Schema(ctx context.Context, _ resource.SchemaRequest, resp
 				Description: "forbid: skip a run while one is going; allow: run anyway.", Validators: []validator.String{stringvalidator.OneOf(api.OverlapPolicies...)}},
 			"memory_mib": schema.Int64Attribute{Optional: true, Computed: true, Default: int64default.StaticInt64(api.AppMemoryDefaultMiB),
 				Description: "Memory limit in MiB (64–16384).", Validators: []validator.Int64{int64validator.Between(api.AppMemoryMinMiB, api.AppMemoryMaxMiB)}},
+			"cpus": schema.Float64Attribute{Optional: true, Description: "Most processors each container may use (0.1–64). Leave it out for no limit.",
+				Validators: []validator.Float64{float64validator.Between(api.CPUsMin, api.CPUsMax)}},
+			"docker_permissions": schema.BoolAttribute{Optional: true, Computed: true, Default: booldefault.StaticBool(false),
+				Description: "Keep Docker's default permissions, for an image that uses sudo."},
 			"next_run_at":               schema.StringAttribute{Computed: true, Description: "When the next run is due (RFC 3339)."},
 			"last_run_status":           schema.StringAttribute{Computed: true, Description: "succeeded, failed, timed_out or skipped."},
 			"network":                   placementNetworkAttr(),
@@ -105,7 +112,7 @@ func (r *jobResource) Schema(ctx context.Context, _ resource.SchemaRequest, resp
 func (m *jobModel) spec(ctx context.Context) (api.JobSpec, diag.Diagnostics) {
 	var diags diag.Diagnostics
 	s := api.JobSpec{Schedule: m.Schedule.ValueString(), TimeZone: m.TimeZone.ValueString(), App: m.App.ValueString(), Image: m.Image.ValueString(),
-		TimeoutSeconds: int(m.Timeout.ValueInt64()), Overlap: m.Overlap.ValueString(), MemoryMiB: int(m.MemoryMiB.ValueInt64()),
+		TimeoutSeconds: int(m.Timeout.ValueInt64()), Overlap: m.Overlap.ValueString(), MemoryMiB: int(m.MemoryMiB.ValueInt64()), ContainerLimits: m.limits(),
 		Network: m.Network.ValueString(), Subnet: m.Subnet.ValueString(), Volumes: mountsOf(m.Volumes), BucketAccess: grantsOf(m.BucketAccess), Placed: m.placed(),
 		ImageCredentialsSecret: m.ImageCredentials.ValueString()}
 	if !m.Command.IsNull() {
@@ -137,6 +144,7 @@ func (m *jobModel) fill(r api.Resource) {
 	m.Command = listOrNull(s.Command, m.Command)
 	m.Env, m.SecretEnv = mapOrNull(s.Env, m.Env), mapOrNull(s.SecretEnv, m.SecretEnv)
 	m.Timeout, m.Overlap, m.MemoryMiB = types.Int64Value(int64(s.TimeoutSeconds)), types.StringValue(s.Overlap), types.Int64Value(int64(s.MemoryMiB))
+	m.fillLimits(s.ContainerLimits)
 	m.NextRunAt, m.LastRunStatus = outString(r, "nextRunAt"), outString(r, "lastRunStatus")
 	m.Network, m.Subnet = strOrNull(s.Network), strOrNull(s.Subnet)
 	m.Volumes = mountModels(s.Volumes, m.Volumes)
@@ -197,7 +205,7 @@ func (r *jobResource) Update(ctx context.Context, req resource.UpdateRequest, re
 	// The whole spec: present fields replace, null clears (L3-002 §2).
 	patch := map[string]any{"schedule": s.Schedule, "timeZone": nilIfEmptyString(s.TimeZone), "app": nilIfEmptyString(s.App), "image": nilIfEmptyString(s.Image),
 		"command": nilIfEmpty(s.Command), "env": nilIfEmptyMap(s.Env), "secretEnv": nilIfEmptyMap(s.SecretEnv),
-		"timeoutSeconds": s.TimeoutSeconds, "overlap": s.Overlap, "memoryMiB": s.MemoryMiB,
+		"timeoutSeconds": s.TimeoutSeconds, "overlap": s.Overlap, "memoryMiB": s.MemoryMiB, "cpus": plan.CPUs.ValueFloat64(), "dockerPermissions": plan.DockerPermissions.ValueBool(),
 		"network": nilIfEmptyString(s.Network), "subnet": nilIfEmptyString(s.Subnet), "volumes": nilIfNoMounts(s.Volumes),
 		"bucketAccess": nilIfNoGrants(s.BucketAccess), "imageCredentialsSecret": nilIfEmptyString(s.ImageCredentialsSecret)}
 	maps.Copy(patch, plan.machinePatch(&state.placementModel))

@@ -3,10 +3,7 @@ package docker
 import (
 	"context"
 	"fmt"
-	"io"
 	"net/netip"
-	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -172,32 +169,7 @@ func (d *Driver) runNetfilter(ctx context.Context, id, target, ruleset string) e
 // ensureNetfilterImage builds the helper image on first use (ADR-021): the pinned Alpine base plus
 // nftables, through the same BuildKit path as source apps.
 func (d *Driver) ensureNetfilterImage(ctx context.Context) error {
-	d.imgMu.Lock()
-	defer d.imgMu.Unlock()
-	if d.netfilterReady {
-		return nil
-	}
-	tag := firewall.ImageTag()
-	if ok, err := d.ImageExists(ctx, tag); err != nil {
-		return err
-	} else if ok {
-		d.netfilterReady = true
-		return nil
-	}
-	dir, err := os.MkdirTemp("", "es-netfilter-")
-	if err != nil {
-		return err
-	}
-	defer os.RemoveAll(dir)
-	if err := os.WriteFile(filepath.Join(dir, "Dockerfile"), []byte(firewall.Dockerfile), 0o600); err != nil {
-		return err
-	}
-	sys := &domain.Resource{ID: "system", Kind: "system", Name: "netfilter"}
-	if _, err := d.Build(ctx, engine.BuildInput{Resource: sys, Tag: tag, ContextDir: dir, Dockerfile: "Dockerfile"}, io.Discard); err != nil {
-		return fmt.Errorf("build the firewall helper image: %w", err)
-	}
-	d.netfilterReady = true
-	return nil
+	return d.ensureSystemImage(ctx, "netfilter", "firewall helper", firewall.ImageTag(), map[string][]byte{"Dockerfile": []byte(firewall.Dockerfile)})
 }
 
 // runningContainersOf lists a resource's running containers: every container of an app (all its

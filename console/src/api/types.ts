@@ -83,8 +83,16 @@ export interface Placed {
   machineLabels?: Record<string, string>;
 }
 
+/** What a container may use and do (L2-018, ADR-069). */
+export interface ContainerLimits {
+  /** The most processors each container may use, 0.1–64; none or 0 is no limit. */
+  cpus?: number;
+  /** Keep the permissions Docker gives by default, for an image that uses sudo. */
+  dockerPermissions?: boolean;
+}
+
 /** Exactly one of image and source. */
-export interface AppSpec extends Placed {
+export interface AppSpec extends Placed, ContainerLimits {
   image?: string;
   source?: GitSource;
   port?: number;
@@ -181,7 +189,7 @@ export interface TunnelSpec {
 export type Overlap = 'forbid' | 'allow';
 
 /** A command on a schedule (ADR-017, L3-002 §6.2). Exactly one of app or image. */
-export interface JobSpec extends Placed {
+export interface JobSpec extends Placed, ContainerLimits {
   schedule: string;
   timeZone?: string;
   app?: string;
@@ -212,7 +220,7 @@ export interface FunctionTrigger {
 }
 
 /** An image started once per event (L2-016 FN-01, ADR-055). */
-export interface FunctionSpec extends Placed {
+export interface FunctionSpec extends Placed, ContainerLimits {
   image: string;
   command?: string[];
   env?: Record<string, string>;
@@ -979,6 +987,8 @@ export interface Project {
   settled: boolean;
   /** What hasn't yet, as "kind/name". */
   waiting: string[];
+  /** It has a network of its own; projects made before 0.11.0 share one. */
+  isolated: boolean;
   copiedFrom?: string;
   copiedAt?: string;
 }

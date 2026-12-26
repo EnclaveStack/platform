@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net/netip"
 	"slices"
 	"strconv"
 	"strings"
@@ -99,6 +100,10 @@ type Driver struct {
 	lbUnhealthy     map[string]int
 	// volumes are filesystem volumes by engine volume name: file path → contents (ADR-027).
 	volumes map[string]map[string]string
+	// lost are the resources whose data volume was removed outside EnclaveStack (ADR-071); buckets share one.
+	lost map[string]bool
+	// takenRanges are used by something outside EnclaveStack.
+	takenRanges []netip.Prefix
 	// mounts are the mounts each app or run was last given.
 	mounts map[string][]engine.Mount
 	// links are each VM link's host ports (frame, SSH), kept across recreation.
@@ -178,6 +183,45 @@ func (d *Driver) KillBucket(name string) {
 	delete(d.buckets, name)
 }
 
+// lostKey is what holds a resource's data: every bucket is in one volume.
+func lostKey(r *domain.Resource) string {
+	if r.Kind == api.KindBucket {
+		return "buckets"
+	}
+	return r.ID
+}
+
+// LoseData simulates a resource's container and data volume removed outside EnclaveStack (ADR-071). For a
+// bucket, every bucket goes.
+func (d *Driver) LoseData(r *domain.Resource) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.lost == nil {
+		d.lost = map[string]bool{}
+	}
+	d.lost[lostKey(r)] = true
+	delete(d.runtimes, r.ID)
+	delete(d.data, r.ID)
+	if r.Kind == api.KindBucket {
+		clear(d.buckets)
+	}
+}
+
+// dataThere refuses a resource whose data is lost, unless it may start without.
+func (d *Driver) dataThere(in engine.EnsureInput) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	had := in.HasData
+	if in.Resource.Kind == api.KindBucket {
+		had = in.ObjectStore.HasData
+	}
+	if d.lost[lostKey(in.Resource)] && had {
+		return engine.DataGone(in.Resource)
+	}
+	delete(d.lost, lostKey(in.Resource))
+	return nil
+}
+
 // EnsureCalls returns how many times Ensure ran for a resource name.
 func (d *Driver) EnsureCalls(name string) int {
 	d.mu.Lock()
@@ -246,6 +290,9 @@ func (d *Driver) Ensure(ctx context.Context, in engine.EnsureInput, report engin
 	}
 	if r.Kind == api.KindApp {
 		return d.ensureApp(ctx, in, f, report)
+	}
+	if err := d.dataThere(in); err != nil {
+		return nil, err
 	}
 	steps := domain.StepNames[r.Kind]
 	for i, step := range steps {

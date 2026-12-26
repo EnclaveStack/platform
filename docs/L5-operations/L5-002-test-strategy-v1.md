@@ -6,7 +6,7 @@
 | Document ID | L5-002-test-strategy-v1 |
 | Layer | L5 — Operations |
 | Status | Draft |
-| Version | v21 |
+| Version | v22 |
 | Created | 2026-10-20 |
 | Last Updated | 2026-12-26 |
 | Owner | Soupler |
@@ -185,6 +185,17 @@ CI runs `make engine-qemu` on a Linux runner with `/dev/kvm` (`L4-002`); macOS H
 | CLI, provider, console | As in §11 | Each field and action on all three surfaces | `make provider-acceptance`, `pnpm test`, `make console-e2e` |
 | Live (by hand) | `L5-001` §2l | The service after a restart, two real machines, AWS S3 and ECR, Route 53 and Cloudflare. **Not done yet** | — |
 
+## 13 · Isolation and data protection suites (`L2-018`)
+
+| Suite | What it holds |
+|---|---|
+| `internal/reconciler/isolation_test.go` | A network per project: its range, one taken by something else, repair, removal, a restart. Lost data of every kind, start-empty, deletes in a live project, limits reaching the engine |
+| `internal/engine/docker/isolation_test.go` (real Docker) | A stopped database survives a clean-up and is lost without the keeper; the keeper follows the volumes; helper images that were removed are built again; limits and permissions as the kernel sees them; two projects can't reach each other. Its clean-ups are limited to the test's own resource, so it can't touch anything else on that Docker |
+| `tests/e2e/machines_test.go` | A project's network across two machines, closed to `default` |
+| `internal/cli`, `internal/provider`, `console/src/isolation-flows.test.tsx` | CLI-79 – CLI-81, TF-65, TF-66, CON-95 – CON-98 |
+
+The unlimited commands (`docker system prune --all --volumes`, `docker volume prune --all`) are run by hand on a throwaway engine: `L5-001` §2m. Doing that on 2026-12-26 found that a stopped project couldn't start again, because the driver remembered a helper image that was gone; `internal/reconciler/builds_test.go` holds the same for apps built from Git.
+
 ## Version history
 
 | Version | Date | Author | Summary of changes |
@@ -210,3 +221,4 @@ CI runs `make engine-qemu` on a Linux runner with `/dev/kvm` (`L4-002`); macOS H
 | v19 | 2026-10-22 | Soupler | §10: the two-machine e2e as built |
 | v20 | 2026-10-24 | Soupler | §11 public access suites: validation, the Cloudflare plug-in against a fake, the gate, the fake engine, real Docker (with the gate-reachability spike), edge machine e2e, surfaces, live checks (L2-014) |
 | v21 | 2026-12-26 | Soupler | §12 portable environments suites (`L2-017`); the edge machine e2e runs in CI |
+| v22 | 2026-12-26 | Soupler | §13 isolation and data protection suites (`L2-018`) |

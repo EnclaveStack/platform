@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/docker/docker/api/types/container"
-	"github.com/docker/docker/api/types/volume"
 	"github.com/docker/go-connections/nat"
 	"github.com/minio/minio-go/v7"
 	"github.com/minio/minio-go/v7/pkg/credentials"
@@ -36,11 +35,15 @@ func (d *Driver) ensureObjectStore(ctx context.Context, creds engine.ObjectStore
 		return nil, 0, err
 	}
 	if c == nil {
-		vctx, cancel := context.WithTimeout(ctx, stepTimeout)
-		_, err := d.cli.VolumeCreate(vctx, volume.CreateOptions{Name: objectStoreVolume, Labels: map[string]string{LabelManaged: "true"}})
-		cancel()
-		if err != nil {
-			return nil, 0, d.classify(fmt.Errorf("create object store volume: %w", err))
+		if creds.HasData {
+			if ok, err := d.volumeExists(ctx, objectStoreVolume); err != nil {
+				return nil, 0, err
+			} else if !ok {
+				return nil, 0, engine.DataGone(&domain.Resource{Kind: api.KindBucket, Name: "NAME"})
+			}
+		}
+		if err := d.createVolume(ctx, objectStoreVolume, nil); err != nil {
+			return nil, 0, err
 		}
 		port := nat.Port(strconv.Itoa(engine.ObjectStorePort) + "/tcp")
 		hp, err := d.hostPortFor(0)
@@ -52,7 +55,8 @@ func (d *Driver) ensureObjectStore(ctx context.Context, creds engine.ObjectStore
 			ExposedPorts: nat.PortSet{port: {}}, Labels: map[string]string{LabelManaged: "true", LabelKind: "system"}}
 		host := &container.HostConfig{RestartPolicy: container.RestartPolicy{Name: container.RestartPolicyUnlessStopped},
 			PortBindings: nat.PortMap{port: {{HostIP: d.opts.PublishAddress, HostPort: hp}}}, Binds: []string{objectStoreVolume + ":/data"},
-			Resources: container.Resources{Memory: 512 << 20}}
+			Resources: dataLimits(512)}
+		restrict(host, false)
 		netCfg, err := d.systemNetworking(ctx, engine.ObjectStoreName)
 		if err != nil {
 			return nil, 0, err
@@ -106,6 +110,13 @@ func (d *Driver) ensureBucket(ctx context.Context, in engine.EnsureInput, report
 	r := in.Resource
 	spec, _ := in.Spec.(api.BucketSpec)
 	report.Step("objectstore", api.StepActive)
+	if in.ObjectStore.HasData {
+		if ok, err := d.volumeExists(ctx, objectStoreVolume); err != nil {
+			return nil, err
+		} else if !ok {
+			return nil, engine.DataGone(r)
+		}
+	}
 	mc, port, err := d.ensureObjectStore(ctx, in.ObjectStore)
 	if err != nil {
 		return nil, err

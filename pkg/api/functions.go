@@ -75,6 +75,8 @@ type FunctionSpec struct {
 	BucketAccess   []BucketGrant     `json:"bucketAccess,omitempty"`
 	// ImageCredentialsSecret names the secret the image is pulled with (L2-017 REG-01).
 	ImageCredentialsSecret string `json:"imageCredentialsSecret,omitempty"`
+	// Limits and permissions of its containers (ADR-069).
+	ContainerLimits
 	// Placed chooses the machine it runs on (ADR-044).
 	Placed
 }
@@ -156,6 +158,7 @@ func validateFunction(s FunctionSpec) []FieldError {
 	if s.MemoryMiB < AppMemoryMinMiB || s.MemoryMiB > FunctionMemoryMaxMiB {
 		errs = append(errs, FieldError{Field: "spec.memoryMiB", Code: FieldOutOfRange, Message: fmt.Sprintf("Use %d–%d MiB.", AppMemoryMinMiB, FunctionMemoryMaxMiB)})
 	}
+	errs = append(errs, s.ContainerLimits.validate()...)
 	if s.TimeoutSeconds < FunctionTimeoutMin || s.TimeoutSeconds > FunctionTimeoutMax {
 		errs = append(errs, FieldError{Field: "spec.timeoutSeconds", Code: FieldOutOfRange, Message: "Use 1–900 seconds. Longer work belongs in a job."})
 	}

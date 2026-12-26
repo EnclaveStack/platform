@@ -241,6 +241,9 @@ func RestoreControlPlane(ctx context.Context, archive io.Reader, dataDir string,
 		if out.Epoch, err = q.RaiseEpoch(ctx); err != nil {
 			return err
 		}
+		if err := q.ForgetAllData(ctx); err != nil { // the data stayed on the old machine (ADR-071)
+			return err
+		}
 		out.Interrupted, err = q.InterruptRuns(ctx, "Interrupted: the control plane was restored from a backup made during this run.", now)
 		return err
 	})
@@ -300,6 +303,9 @@ func Promote(ctx context.Context, stateDir, dataDir string, now time.Time) (Prom
 	err = st.WithTx(ctx, func(q *store.Queries) error {
 		var err error
 		if epoch, err = q.Promote(ctx, id.MachineID, now); err != nil {
+			return err
+		}
+		if err := q.ForgetBucketData(ctx); err != nil { // buckets live on the main machine, which is another now
 			return err
 		}
 		return q.AddMachineEvent(ctx, id.MachineID, "promoted", fmt.Sprintf("Promoted to the main machine from the copy taken %s.",

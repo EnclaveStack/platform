@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/enclavestack/platform/internal/engine"
 	"github.com/enclavestack/platform/pkg/api"
 	"github.com/enclavestack/platform/pkg/client"
 )
@@ -99,6 +100,9 @@ func keepOnFailure(t *testing.T, f func()) {
 	})
 }
 
+// ownNetwork is what Docker calls the network of the project blog.
+var ownNetwork = engine.DockerNetwork("blog", engine.ProjectNetworkName)
+
 func TestTwoMachines(t *testing.T) {
 	if exec.Command("docker", "inspect", "es-system-mesh").Run() == nil {
 		t.Skip("a real EnclaveStack mesh runs on this Docker; this test would replace it")
@@ -133,18 +137,6 @@ func TestTwoMachines(t *testing.T) {
 			res.Body.Close()
 		}
 		return s.code != "" && err == nil && res.StatusCode == http.StatusOK
-	})
-	t.Cleanup(func() {
-		if t.Failed() {
-			out, _ := exec.Command("docker", "logs", srv).CombinedOutput()
-			var keep []string
-			for _, l := range strings.Split(string(out), "\n") {
-				if !strings.Contains(l, `"msg":"request"`) {
-					keep = append(keep, l)
-				}
-			}
-			t.Logf("server log (without requests):\n%s", tail(strings.Join(keep, "\n"), 80))
-		}
 	})
 	_, c := setupAndToken(t, s)
 	// The server runs in a container, so the main machine's name comes from the container's host name, not
@@ -198,11 +190,27 @@ func TestTwoMachines(t *testing.T) {
 			_ = exec.Command("docker", "rm", "-f", id).Run()
 		}
 		_ = exec.Command("docker", "rm", "-f", "es-system-mesh").Run()
-		_ = exec.Command("docker", "volume", "rm", "es-system-mesh-data").Run()
+		_ = removeVolumes("es-system-mesh-data")
 		// The mesh and the health-check helper stay attached to the networks until they go, so the test's
 		// network goes after the mesh, with the helper detached (TestMain removes the helper at the end).
-		_ = exec.Command("docker", "network", "disconnect", "-f", "es-net-shop", "es-system-probe").Run()
-		_ = exec.Command("docker", "network", "rm", "es-net-shop").Run()
+		for _, n := range []string{"es-net-shop", ownNetwork} {
+			_ = exec.Command("docker", "network", "disconnect", "-f", n, "es-system-probe").Run()
+			_ = exec.Command("docker", "network", "rm", n).Run()
+		}
+	})
+
+	// Clean-ups run last first: the log is read before the server goes.
+	t.Cleanup(func() {
+		if t.Failed() {
+			out, _ := exec.Command("docker", "logs", srv).CombinedOutput()
+			var keep []string
+			for _, l := range strings.Split(string(out), "\n") {
+				if !strings.Contains(l, `"msg":"request"`) {
+					keep = append(keep, l)
+				}
+			}
+			t.Logf("server log (without requests):\n%s", tail(strings.Join(keep, "\n"), 80))
+		}
 	})
 
 	// The second machine: a Docker of its own, reached through published ports.
@@ -258,6 +266,40 @@ func TestTwoMachines(t *testing.T) {
 	set := job("set-key", fmt.Sprintf("redis-cli -h %s set greeting hello-from-main", host))
 	if d := runJob(t, c, set.ID); d.Status != "succeeded" || !strings.Contains(d.OutputTail, "OK") {
 		t.Fatalf("across machines: %s %s %s", d.Status, d.Message, d.OutputTail)
+	}
+
+	// A project's own network spans both machines too, and leads nowhere from the default project (ISO-01, ISO-02).
+	if p, err := c.CreateProject(ctx, api.CreateProject{Name: "blog"}); err != nil || !p.Isolated {
+		t.Fatalf("the project blog: %+v %v", p, err)
+	}
+	blog := *c
+	blog.Project = "blog"
+	inBlog := func(kind api.Kind, name string, spec any) api.Resource {
+		t.Helper()
+		r, err := blog.CreateResource(ctx, kind, name, spec)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if r, err = c.WaitReady(ctx, r.ID, time.Second, nil); err != nil {
+			t.Fatalf("%s %s in blog: %v", kind, name, err)
+		}
+		return r
+	}
+	pages := inBlog(api.KindCache, "pages", api.CacheSpec{Engine: api.CacheEngine, Version: api.CacheVersion, Placed: api.Placed{Machine: "rack-1"}})
+	ask := []string{"sh", "-c", fmt.Sprintf("timeout 5 redis-cli -h %v ping", pages.Outputs[engine.OutputPrivateIP])}
+	// Each run is a new container with little time: the other machine must know it before it starts (XNET-07).
+	quick := []string{"sh", "-c", fmt.Sprintf("timeout 3 redis-cli -h %v ping", pages.Outputs[engine.OutputPrivateIP])}
+	near := inBlog(api.KindJob, "near", api.JobSpec{Schedule: "0 0 1 1 *", Image: "redis:7", Command: quick, Placed: api.Placed{Machine: mainName}})
+	for i := range 3 {
+		if d := runJob(t, c, near.ID); d.Status != "succeeded" || !strings.Contains(d.OutputTail, "PONG") {
+			t.Fatalf("a project's network across machines, run %d: %s %s %s", i+1, d.Status, d.Message, d.OutputTail)
+		}
+	}
+	for _, m := range []string{mainName, "rack-1"} {
+		far := create(api.KindJob, "far-"+m[:4], api.JobSpec{Schedule: "0 0 1 1 *", Image: "redis:7", Command: ask, Placed: api.Placed{Machine: m}})
+		if d := runJob(t, c, far.ID); d.Status == "succeeded" || strings.Contains(d.OutputTail, "PONG") {
+			t.Errorf("the default project reached the project blog from %s: %s", m, d.OutputTail)
+		}
 	}
 
 	// Move the cache to main, with its data (MOVE-*).

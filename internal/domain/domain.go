@@ -106,6 +106,14 @@ func (r *Resource) ProjectName() string {
 	return r.Project
 }
 
+// ProjectOr is a project's name, "default" for "".
+func ProjectOr(project string) string {
+	if project == "" {
+		return api.DefaultProject
+	}
+	return project
+}
+
 // Qualified is how engine-side names carry a project (ADR-035): the name in "default", "name.project"
 // elsewhere. Names can't contain dots, so two projects never collide.
 func Qualified(project, name string) string {

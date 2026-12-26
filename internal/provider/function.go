@@ -6,11 +6,13 @@ import (
 	"maps"
 
 	"github.com/hashicorp/terraform-plugin-framework-timeouts/resource/timeouts"
+	"github.com/hashicorp/terraform-plugin-framework-validators/float64validator"
 	"github.com/hashicorp/terraform-plugin-framework-validators/int64validator"
 	"github.com/hashicorp/terraform-plugin-framework-validators/listvalidator"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/booldefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/int64default"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
@@ -33,11 +35,12 @@ type functionModel struct {
 	Name    types.String `tfsdk:"name"`
 	Project types.String `tfsdk:"project"`
 	placementModel
-	Image            types.String       `tfsdk:"image"`
-	Command          types.List         `tfsdk:"command"`
-	Env              types.Map          `tfsdk:"env"`
-	SecretEnv        types.Map          `tfsdk:"secret_env"`
-	MemoryMiB        types.Int64        `tfsdk:"memory_mib"`
+	Image     types.String `tfsdk:"image"`
+	Command   types.List   `tfsdk:"command"`
+	Env       types.Map    `tfsdk:"env"`
+	SecretEnv types.Map    `tfsdk:"secret_env"`
+	MemoryMiB types.Int64  `tfsdk:"memory_mib"`
+	limitsModel
 	Timeout          types.Int64        `tfsdk:"timeout_seconds"`
 	Concurrency      types.Int64        `tfsdk:"concurrency"`
 	Triggers         []triggerModel     `tfsdk:"triggers"`
@@ -80,6 +83,10 @@ func (r *functionResource) Schema(ctx context.Context, _ resource.SchemaRequest,
 				Description: "Environment variables from secrets: variable name → secret name."},
 			"memory_mib": schema.Int64Attribute{Optional: true, Computed: true, Default: int64default.StaticInt64(api.FunctionMemoryDefaultMiB),
 				Description: "Memory limit in MiB.", Validators: []validator.Int64{int64validator.Between(api.AppMemoryMinMiB, api.FunctionMemoryMaxMiB)}},
+			"cpus": schema.Float64Attribute{Optional: true, Description: "Most processors each container may use (0.1–64). Leave it out for no limit.",
+				Validators: []validator.Float64{float64validator.Between(api.CPUsMin, api.CPUsMax)}},
+			"docker_permissions": schema.BoolAttribute{Optional: true, Computed: true, Default: booldefault.StaticBool(false),
+				Description: "Keep Docker's default permissions, for an image that uses sudo."},
 			"timeout_seconds": schema.Int64Attribute{Optional: true, Computed: true, Default: int64default.StaticInt64(api.FunctionTimeoutDefault),
 				Description: "Stop a run after this many seconds (1–900).", Validators: []validator.Int64{int64validator.Between(api.FunctionTimeoutMin, api.FunctionTimeoutMax)}},
 			"concurrency": schema.Int64Attribute{Optional: true, Computed: true, Default: int64default.StaticInt64(api.FunctionConcurrencyDef),
@@ -107,7 +114,7 @@ func (r *functionResource) Schema(ctx context.Context, _ resource.SchemaRequest,
 
 func (m *functionModel) spec(ctx context.Context) (api.FunctionSpec, diag.Diagnostics) {
 	var diags diag.Diagnostics
-	s := api.FunctionSpec{Image: m.Image.ValueString(), MemoryMiB: int(m.MemoryMiB.ValueInt64()), TimeoutSeconds: int(m.Timeout.ValueInt64()),
+	s := api.FunctionSpec{Image: m.Image.ValueString(), MemoryMiB: int(m.MemoryMiB.ValueInt64()), ContainerLimits: m.limits(), TimeoutSeconds: int(m.Timeout.ValueInt64()),
 		Concurrency: int(m.Concurrency.ValueInt64()), Network: m.Network.ValueString(), Subnet: m.Subnet.ValueString(), BucketAccess: grantsOf(m.BucketAccess),
 		Placed: m.placed(), ImageCredentialsSecret: m.ImageCredentials.ValueString()}
 	for _, t := range m.Triggers {
@@ -135,6 +142,7 @@ func (m *functionModel) fill(r api.Resource) {
 	m.Command = listOrNull(s.Command, m.Command)
 	m.Env, m.SecretEnv = mapOrNull(s.Env, m.Env), mapOrNull(s.SecretEnv, m.SecretEnv)
 	m.MemoryMiB, m.Timeout, m.Concurrency = types.Int64Value(int64(s.MemoryMiB)), types.Int64Value(int64(s.TimeoutSeconds)), types.Int64Value(int64(s.Concurrency))
+	m.fillLimits(s.ContainerLimits)
 	m.Triggers = nil
 	for _, t := range s.Triggers {
 		m.Triggers = append(m.Triggers, triggerModel{Schedule: strOrNull(t.Schedule), TimeZone: strOrNull(t.TimeZone), Queue: strOrNull(t.Queue),
@@ -202,7 +210,7 @@ func (r *functionResource) Update(ctx context.Context, req resource.UpdateReques
 		triggers = s.Triggers
 	}
 	patch := map[string]any{"image": s.Image, "command": nilIfEmpty(s.Command), "env": nilIfEmptyMap(s.Env), "secretEnv": nilIfEmptyMap(s.SecretEnv),
-		"memoryMiB": s.MemoryMiB, "timeoutSeconds": s.TimeoutSeconds, "concurrency": s.Concurrency, "triggers": triggers,
+		"memoryMiB": s.MemoryMiB, "cpus": plan.CPUs.ValueFloat64(), "dockerPermissions": plan.DockerPermissions.ValueBool(), "timeoutSeconds": s.TimeoutSeconds, "concurrency": s.Concurrency, "triggers": triggers,
 		"network": nilIfEmptyString(s.Network), "subnet": nilIfEmptyString(s.Subnet), "bucketAccess": nilIfNoGrants(s.BucketAccess),
 		"imageCredentialsSecret": nilIfEmptyString(s.ImageCredentialsSecret)}
 	maps.Copy(patch, plan.machinePatch(&state.placementModel))

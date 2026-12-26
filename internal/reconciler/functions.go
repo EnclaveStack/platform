@@ -138,7 +138,8 @@ func (r *Reconciler) ensureFunction(ctx context.Context, res *domain.Resource, r
 // functionRun is a function's container for one run: its image and environment, then the event file and
 // the ENCLAVE_ variables, which the function's own environment can't use (FN-05).
 func (r *Reconciler) functionRun(ctx context.Context, res *domain.Resource, run *domain.Run, s api.FunctionSpec) (engine.JobRun, error) {
-	jr := engine.JobRun{RunID: run.ID, ResourceID: res.ID, Name: res.Name, Image: s.Image, Command: s.Command, MemoryMiB: s.MemoryMiB}
+	jr := engine.JobRun{RunID: run.ID, ResourceID: res.ID, Name: res.Name, Image: s.Image, Command: s.Command, MemoryMiB: s.MemoryMiB,
+		CPUs: s.CPUs, DockerPermissions: s.DockerPermissions}
 	var err error
 	if jr.Env, err = r.environment(ctx, res.Project, s.Env, s.SecretEnv); err != nil {
 		return jr, err

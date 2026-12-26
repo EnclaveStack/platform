@@ -853,6 +853,9 @@ func (s *Resources) Delete(ctx context.Context, p Principal, id string, ifMatch 
 		if r.Stack != "" {
 			return partOfStack(ctx, q, r)
 		}
+		if err := keepLiveData(ctx, q, r); err != nil {
+			return err
+		}
 		if r.Kind == api.KindStack {
 			ids, err := s.deleteStackIn(ctx, q, p, r)
 			queued, out = ids, r
@@ -963,6 +966,17 @@ func (s *Resources) Action(ctx context.Context, p Principal, id, action string) 
 				}
 				r.Steps = domain.NewSteps(domain.StepNames[r.Kind]...)
 			}
+		case api.ActionStartEmpty:
+			if err := startEmpty(ctx, q, r); err != nil {
+				return err
+			}
+			if err := projectOn(r); err != nil {
+				return err
+			}
+			if err := r.SetPhase(api.PhaseUpdating, "", now); err != nil {
+				return err
+			}
+			r.Steps = domain.NewSteps(domain.StepNames[r.Kind]...)
 		case api.ActionReconcile:
 			target := api.PhaseProvisioning
 			if r.ObservedGeneration > 0 {
@@ -976,7 +990,7 @@ func (s *Resources) Action(ctx context.Context, p Principal, id, action string) 
 			}
 			r.Steps = domain.NewSteps(domain.StepNames[r.Kind]...)
 		default:
-			return api.NewError(api.CodeNotFound, "Unknown action. Use restart, redeploy, reconcile, purge, run, start, stop, test or refresh.")
+			return api.NewError(api.CodeNotFound, "Unknown action. Use restart, redeploy, reconcile, start-empty, purge, run, start, stop, test or refresh.")
 		}
 		r.Attempts, r.NextAttemptAt, r.UpdatedAt = 0, nil, now
 		if err := q.SaveResource(ctx, r); err != nil {
