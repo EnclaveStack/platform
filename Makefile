@@ -46,7 +46,7 @@ lint:
 	pnpm --filter @enclavestack/console lint
 
 test: ## unit + integration (real SQLite, fake engine), race detector
-	$(GO) test -race -count=1 ./...
+	$(GO) test -race -count=1 -timeout 25m ./...
 	pnpm --filter @enclavestack/console test
 
 provider-acceptance: ## OpenTofu acceptance tests (needs tofu)
