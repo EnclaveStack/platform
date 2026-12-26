@@ -1312,7 +1312,7 @@ The edge proxy's call `GET /check` carries `X-Enclave-Edge-Key` (anything else g
 | `domain.spec.tls` with a tunnel | `cloudflare`: absent or `auto` (served by Cloudflare); `relay`: `auto` (`internal` and `off` → `NOT_ALLOWED`: a public name needs a public certificate) |
 | `domain.spec.gate` | only with `tunnel` (`NOT_ALLOWED`); defaults to `{ mode: 'signin' }` when `tunnel` is set |
 | `domain.spec.cloudflareAccess` | only with a `cloudflare` tunnel; ≤ 50 emails (valid addresses), ≤ 10 email domains (valid hostnames); at least one entry |
-| `zone.spec.zone` | may be a subdomain that is a zone of its own at the provider (`stage.galiaraa.com`, PUB-09); still unique on the machine (PRJ-03). Creating it checks it exists in the account, with PUB-09's message when it doesn't |
+| `zone.spec.zone` | may be a subdomain that is a zone of its own at the provider (`stage.example.com`, PUB-09); still unique on the machine (PRJ-03). Creating it checks it exists in the account, with PUB-09's message when it doesn't |
 | `AddMachine.role`, `address`, `agentPort` | `edge` needs `address`: an IPv4 address or a host name (the address visitors and the main machine reach); `agentPort` 1–65535; a worker takes neither (`NOT_ALLOWED`) |
 | `UpdateMachine.schedulable` | `true` on an edge machine → `NOT_ALLOWED` |
 
@@ -1325,7 +1325,7 @@ The edge proxy's call `GET /check` carries `X-Enclave-Edge-Key` (anything else g
 
 ### 16.7 Events
 
-On the tunnel: "Tunnel created at Cloudflare (ID …)", "Joined the tailnet as galiaraa-stage-web", "Public with Funnel", "Connected (4 connections)", "No connection for 30 s: restarting the connector", "Quick link is now https://…", "Routing rules put back (changed at Cloudflare)". On the domain: "Public through tunnel home", "DNS record CNAME dev → ….cfargotunnel.com created", "Gate: sign in", "Cloudflare Access: 2 emails". Gate sign-ins go to the audit log (`gate.signin`, `gate.signin_failed`, `gate.signout`) with the hostname, never the password.
+On the tunnel: "Tunnel created at Cloudflare (ID …)", "Joined the tailnet as acme-stage-web", "Public with Funnel", "Connected (4 connections)", "No connection for 30 s: restarting the connector", "Quick link is now https://…", "Routing rules put back (changed at Cloudflare)". On the domain: "Public through tunnel home", "DNS record CNAME dev → ….cfargotunnel.com created", "Gate: sign in", "Cloudflare Access: 2 emails". Gate sign-ins go to the audit log (`gate.signin`, `gate.signin_failed`, `gate.signout`) with the hostname, never the password.
 
 ### 16.8 Engine
 

@@ -36,7 +36,7 @@ Engineering: `L3-002` §7, `L3-003` ADR-020 – ADR-024, `L3-004` DAR-012 – DA
 
 > A developer runs `web` and `api` (apps), `orders` (a database) and `sessions` (a cache) on EnclaveStack v0.3. They want the database and cache in a private network that only `api` can reach, on the database port only. `api` must run as three replicas behind a load balancer, and `web` reaches it as `api.app.internal`. `example.com` is hosted at Cloudflare: EnclaveStack should create `api.example.com` there, pointing at the machine, and serve `*.example.com` with one wildcard certificate, even though the machine sits behind a router that doesn't forward port 80. They want to do all of this from any surface, and have OpenTofu describe it all.
 
-Galiaraa's needs map onto this directly: a private data tier, a load-balanced gateway, and records at its DNS provider.
+A real product's needs map onto this directly: a private data tier, a load-balanced gateway, and records at its DNS provider.
 
 ## 2 · New kinds and capabilities
 

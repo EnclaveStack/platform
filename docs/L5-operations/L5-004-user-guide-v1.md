@@ -784,7 +784,7 @@ If a problem is not here, `enclave events <kind> <name>`, `enclave logs <kind> <
 | **State file** | OpenTofu's memory of what it created; never commit it |
 | **Machine** | A computer EnclaveStack runs resources on. The one you started it on is the *main machine*; you can add more |
 | **Stack** | A product installed from the catalogue as one unit: an app with its database, storage and domain |
-| **DNS** | The internet's phone book: turns a name such as `dev.galiaraa.com` into an address (§15) |
+| **DNS** | The internet's phone book: turns a name such as `dev.example.com` into an address (§15) |
 | **NAT / CGNAT** | Your router (NAT), and often your internet provider too (CGNAT), hiding your devices behind a shared address, so nothing outside can start a connection to them (§15.2) |
 | **Edge** | A server on the internet with a public address that receives visitors for you: Cloudflare's, Tailscale's or ngrok's network, or your own rented server (§15.3) |
 | **Tunnel** | A line your computer opens **out** to an edge and keeps open, so visitors' requests can come back down it (§15.3) |
@@ -1068,9 +1068,9 @@ This section explains how someone on a phone, anywhere, can open an app running 
 
 ### 15.1 How a website visit works
 
-Opening `https://stage.galiaraa.com` on a phone takes two steps:
+Opening `https://stage.example.com` on a phone takes two steps:
 
-1. **Find the address.** The phone asks **DNS**, the internet's phone book: "where is `stage.galiaraa.com`?" DNS answers with an **IP address**, such as `104.16.5.20`. Your **domain** (`galiaraa.com`) is your listing in that phone book, which you rent from a registrar.
+1. **Find the address.** The phone asks **DNS**, the internet's phone book: "where is `stage.example.com`?" DNS answers with an **IP address**, such as `104.16.5.20`. Your **domain** (`example.com`) is your listing in that phone book, which you rent from a registrar.
 2. **Connect to it.** The phone opens a connection to that address on **port 443** (HTTPS) and asks for the page. The connection is encrypted (**TLS**: the padlock in the browser).
 
 So a public website needs a phone-book entry, and a computer at that address that accepts connections from strangers.
@@ -1102,7 +1102,7 @@ What always works is going **out**. Everything below uses that.
 
 ```
    Visitor's phone
-         │  ② "stage.galiaraa.com" → DNS → the edge's address
+         │  ② "stage.example.com" → DNS → the edge's address
          ▼
  ┌──────────────────────────┐
  │  EDGE on the internet     │  ③ checks the visitor, then sends the request
@@ -1137,13 +1137,13 @@ Every way in is installed from **Catalogue › Public access**, and any app is m
 
 | | **Quick link** | **Tailscale** | **ngrok** | **Custom** |
 |---|---|---|---|---|
-| Your address | `random-words.trycloudflare.com`, changes on every restart | `galiaraa-stage-web.your-tailnet.ts.net`, stays the same | one address per ngrok account | whatever that service gives |
+| Your address | `random-words.trycloudflare.com`, changes on every restart | `acme-stage-web.your-tailnet.ts.net`, stays the same | one address per ngrok account | whatever that service gives |
 | You need | nothing | a free Tailscale account | a free ngrok account | that service's container image |
 | Who can open it | anyone with the link (behind the gate) | **private**: only your own devices with Tailscale; or **public**: anyone (behind the gate) | anyone with the link (behind the gate) | as that service allows |
 | Limits | 200 requests at once; for demos | Tailscale limits public bandwidth; not for production | about 1 GB and 20,000 requests a month, and a warning page first | that service's |
 | Good for | a five-minute demo | dev and stage for your team, every day | a quick share | a service EnclaveStack doesn't know |
 
-**Your own domain** (`stage.galiaraa.com`):
+**Your own domain** (`stage.example.com`):
 
 | | **Cloudflare tunnel** | **Your own server (relay)** |
 |---|---|---|
@@ -1179,7 +1179,7 @@ Open the URL on any device. You'll see EnclaveStack's sign-in page first; sign i
 
 ### 15.7 Tailscale: a stable address, private or public
 
-Tailscale is a free app that puts your devices on one private network (a **tailnet**), wherever they are. It uses the same encryption EnclaveStack uses between machines (WireGuard). EnclaveStack can add an app to your tailnet as a device of its own, with a stable address such as `https://galiaraa-stage-web.your-tailnet.ts.net`.
+Tailscale is a free app that puts your devices on one private network (a **tailnet**), wherever they are. It uses the same encryption EnclaveStack uses between machines (WireGuard). EnclaveStack can add an app to your tailnet as a device of its own, with a stable address such as `https://acme-stage-web.your-tailnet.ts.net`.
 
 - **Private** (Tailscale *Serve*): only devices signed in to your tailnet can open it. The app isn't on the internet at all. That's the safest way for you and your team to use dev and stage from your phones.
 - **Public** (Tailscale *Funnel*): anyone with the link can open it, behind EnclaveStack's gate. Use it to show a client.
@@ -1191,10 +1191,10 @@ Tailscale is a free app that puts your devices on one private network (a **tailn
 
 **Then:**
 ```sh
-enclave project use galiaraa-stage
+enclave project use acme-stage
 enclave secret create ts-key --value '{"authKey":"tskey-auth-…"}'
 enclave tunnel create stage-ts --provider tailscale --credentials ts-key --app web --mode private --wait
-enclave tunnel get stage-ts        # url: https://galiaraa-stage-web.<your tailnet>.ts.net
+enclave tunnel get stage-ts        # url: https://acme-stage-web.<your tailnet>.ts.net
 ```
 Open it on your phone with Tailscale on. When a client needs it: `enclave tunnel update stage-ts --mode public --gate password --gate-password-secret stage-pass`.
 
@@ -1211,22 +1211,22 @@ In the console: **Catalogue › Public access › Tailscale › Install**, or **
 
 ### 15.9 Stage on your own domain, with Cloudflare, while prod stays on AWS
 
-This is the Galiaraa setup: production runs on AWS, and **stage** runs on EnclaveStack in the project `galiaraa-stage`, with an app `web`. One EnclaveStack environment uses your whole domain's zone. EnclaveStack only ever writes the record of its own domain (`stage`), and never changes prod's records.
+In this example, production runs on AWS, and **stage** runs on EnclaveStack in the project `acme-stage`, with an app `web`. One EnclaveStack environment uses your whole domain's zone. EnclaveStack only ever writes the record of its own domain (`stage`), and never changes prod's records.
 
 **Once: move your domain's DNS to Cloudflare** (free). Your domain can stay registered where it is, and prod keeps running on AWS.
-1. Sign up at cloudflare.com, choose **Add a site**, type `galiaraa.com`, pick the Free plan. Cloudflare copies your existing records, prod's included. **Check them against your current DNS** (Route 53 or wherever it is now) before going on. A Route 53 "alias" to a load balancer becomes a `CNAME` to the load balancer's name, which Cloudflare allows at the apex too.
+1. Sign up at cloudflare.com, choose **Add a site**, type `example.com`, pick the Free plan. Cloudflare copies your existing records, prod's included. **Check them against your current DNS** (Route 53 or wherever it is now) before going on. A Route 53 "alias" to a load balancer becomes a `CNAME` to the load balancer's name, which Cloudflare allows at the apex too.
 2. Cloudflare shows two **name servers**. At your registrar, replace the domain's name servers with those two. It takes minutes to a day, and prod keeps answering throughout, because both sides hold the same records.
-3. Make an API token: **My Profile › API Tokens › Create Token › Custom token**, with Account › **Cloudflare Tunnel › Edit**, Zone › **DNS › Edit** (zone `galiaraa.com`), and Account › **Access: Apps and Policies › Edit** if you'll use Cloudflare Access. Note your **account ID** from the domain's overview page.
+3. Make an API token: **My Profile › API Tokens › Create Token › Custom token**, with Account › **Cloudflare Tunnel › Edit**, Zone › **DNS › Edit** (zone `example.com`), and Account › **Access: Apps and Policies › Edit** if you'll use Cloudflare Access. Note your **account ID** from the domain's overview page.
 
 **Then, in the stage project:**
 ```sh
-enclave project use galiaraa-stage
+enclave project use acme-stage
 enclave secret create cf --value '<token>'
-enclave zone create galiaraa --provider cloudflare --zone galiaraa.com --credentials cf --wait
+enclave zone create acme --provider cloudflare --zone example.com --credentials cf --wait
 enclave tunnel create home --provider cloudflare --credentials cf --account-id <account id> --wait
-enclave domain create stage.galiaraa.com --app web --tunnel home --zone galiaraa --gate signin --wait
+enclave domain create stage.example.com --app web --tunnel home --zone acme --gate signin --wait
 ```
-One token serves the zone and the tunnel; EnclaveStack never stores the tunnel's own run token, it asks Cloudflare for it each time it starts the connector. EnclaveStack creates the tunnel (Cloudflare shows `enclave-galiaraa-stage-home` as **Healthy** under **Zero Trust › Networks › Tunnels**), writes the one record `stage`, and routes it. Open `https://stage.galiaraa.com` on your phone on mobile data: sign in, and you're on stage.
+One token serves the zone and the tunnel; EnclaveStack never stores the tunnel's own run token, it asks Cloudflare for it each time it starts the connector. EnclaveStack creates the tunnel (Cloudflare shows `enclave-acme-stage-home` as **Healthy** under **Zero Trust › Networks › Tunnels**), writes the one record `stage`, and routes it. Open `https://stage.example.com` on your phone on mobile data: sign in, and you're on stage.
 
 **Don't want to move prod's DNS?** Use your own server instead (§15.10). It works with the zone where it is now, Route 53 included, and EnclaveStack adds only the `stage` record there.
 
@@ -1240,15 +1240,15 @@ A Cloudflare tunnel can't work while the DNS stays at GoDaddy, because Cloudflar
 Giving a client access to stage without an EnclaveStack account:
 ```sh
 enclave secret create stage-pass --value '{"username":"client","password":"<a long password>"}'
-enclave domain update stage.galiaraa.com --gate password --gate-password-secret stage-pass
+enclave domain update stage.example.com --gate password --gate-password-secret stage-pass
 ```
 Letting a payment provider's webhooks through the gate: `--gate-open-path /webhooks/`.
 
 In the console the same is: **Tunnels › New tunnel › Cloudflare**, then on a domain, **Public access › From the internet**.
 
-**More than one environment** (dev and stage, say). Each environment is its own project with its own zone and its own tunnel; nothing is shared between projects. Each project's zone is a **subdomain zone**, `dev.galiaraa.com` and `stage.galiaraa.com`: a zone of its own at your DNS provider, handed over from `galiaraa.com` by two `NS` records there.
-- **Route 53:** create a hosted zone `stage.galiaraa.com` (about $0.50 a month), copy its four name servers into an `NS` record `stage` in `galiaraa.com`, and use that zone in the stage project with a relay (§15.10).
-- **Cloudflare:** a subdomain zone needs Cloudflare's Enterprise plan. Then it works exactly as above, with `--zone stage.galiaraa.com`.
+**More than one environment** (dev and stage, say). Each environment is its own project with its own zone and its own tunnel; nothing is shared between projects. Each project's zone is a **subdomain zone**, `dev.example.com` and `stage.example.com`: a zone of its own at your DNS provider, handed over from `example.com` by two `NS` records there.
+- **Route 53:** create a hosted zone `stage.example.com` (about $0.50 a month), copy its four name servers into an `NS` record `stage` in `example.com`, and use that zone in the stage project with a relay (§15.10).
+- **Cloudflare:** a subdomain zone needs Cloudflare's Enterprise plan. Then it works exactly as above, with `--zone stage.example.com`.
 
 ### 15.10 Your own server instead of Cloudflare
 
@@ -1259,8 +1259,8 @@ In the console the same is: **Tunnels › New tunnel › Cloudflare**, then on a
 5. Add your existing zone, wherever it is (Route 53 here), and the domain:
    ```sh
    enclave secret create r53 --value '{"accessKeyId":"…","secretAccessKey":"…"}'
-   enclave zone create galiaraa --provider route53 --zone galiaraa.com --credentials r53 --wait
-   enclave domain create stage.galiaraa.com --app web --tunnel edge --zone galiaraa --wait
+   enclave zone create acme --provider route53 --zone example.com --credentials r53 --wait
+   enclave domain create stage.example.com --app web --tunnel edge --zone acme --wait
    ```
    EnclaveStack writes one `A` record, `stage`, pointing at the server; prod's records stay as they are. Without a zone, it tells you the record to add yourself.
 
@@ -1272,7 +1272,7 @@ The certificate is a normal Let's Encrypt one, made and kept at home. The server
 |---|---|---|
 | Tunnel **Reconnecting** | The connector lost its line to the edge (your internet dropped, or Cloudflare is having trouble) | Nothing; it reconnects by itself. If it lasts, check your internet |
 | "Cloudflare tunnels need the domain's DNS at Cloudflare" | The domain's zone is at another provider | Move the DNS to Cloudflare (§15.9) or use a relay (§15.10) |
-| "stage.galiaraa.com isn't a zone in this … account" | You added a subdomain zone that doesn't exist at the provider | Create it there first (Route 53 hosted zone; Cloudflare Enterprise), or use the whole domain for a single environment (§15.9) |
+| "stage.example.com isn't a zone in this … account" | You added a subdomain zone that doesn't exist at the provider | Create it there first (Route 53 hosted zone; Cloudflare Enterprise), or use the whole domain for a single environment (§15.9) |
 | "The token can't edit tunnels: add …" | The API token is missing a permission | Edit the token at Cloudflare, add what it names, then **Retry** |
 | DNS record **Different value** | A record with that name already exists and points elsewhere | Delete or change it at your DNS provider; EnclaveStack never overwrites it |
 | "This environment is private." | You signed in, but you have no role in that project | Ask an owner of the project to add you |
