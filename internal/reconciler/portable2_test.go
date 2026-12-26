@@ -19,6 +19,9 @@ import (
 // Encrypted backups (L2-017 CPB-05) and buckets outside EnclaveStack (EXB-01, EXB-02).
 
 func TestEncryptedBackupsRestoreWithTheirPassphrase(t *testing.T) {
+	// Opening or making an encrypted backup is slow on purpose (scrypt), and many times slower under the race
+	// detector on a busy machine.
+	const slow = time.Minute
 	b := startBackupEnv(t)
 	c, ctx := b.c, context.Background()
 	pass := create(t, c, api.KindSecret, "pass", api.SecretSpec{Value: "the first passphrase"})
@@ -41,7 +44,7 @@ func TestEncryptedBackupsRestoreWithTheirPassphrase(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	waitReadyWithin(t, c, got.ID, 10*time.Second)
+	waitReadyWithin(t, c, got.ID, slow)
 	if d := b.env.Fake.Data(got.ID); d != "rows=1000" {
 		t.Errorf("restored %q", d)
 	}
@@ -54,7 +57,7 @@ func TestEncryptedBackupsRestoreWithTheirPassphrase(t *testing.T) {
 	if _, err := c.Restore(ctx, bk.ID, api.RestoreRequest{RunID: run.ID, Mode: api.RestoreReplace, ConfirmName: "orders"}); err != nil {
 		t.Fatal(err)
 	}
-	if f := waitFailed(t, c, b.db.ID); !strings.Contains(f.Status.Message, "secret pass doesn't open") || strings.Contains(f.Status.Message, "second passphrase") {
+	if f := waitFailedWithin(t, c, b.db.ID, slow); !strings.Contains(f.Status.Message, "secret pass doesn't open") || strings.Contains(f.Status.Message, "second passphrase") {
 		t.Errorf("message %q", f.Status.Message)
 	}
 	if d := b.env.Fake.Data(b.db.ID); d != "rows=5" {
@@ -68,12 +71,12 @@ func TestEncryptedBackupsRestoreWithTheirPassphrase(t *testing.T) {
 	if _, err := c.UpdateResource(ctx, bk.ID, map[string]any{"encryptionSecret": nil}, nil); err != nil {
 		t.Fatal(err)
 	}
-	waitReadyWithin(t, c, bk.ID, 10*time.Second)
+	waitReadyWithin(t, c, bk.ID, slow)
 	got, err = c.Restore(ctx, bk.ID, api.RestoreRequest{RunID: run.ID, Mode: api.RestoreNew, Name: "orders-late"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if f := waitFailed(t, c, got.ID); !strings.Contains(f.Status.Message, "is encrypted") {
+	if f := waitFailedWithin(t, c, got.ID, slow); !strings.Contains(f.Status.Message, "is encrypted") {
 		t.Errorf("message %q", f.Status.Message)
 	}
 
@@ -82,7 +85,7 @@ func TestEncryptedBackupsRestoreWithTheirPassphrase(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if f := waitFailed(t, c, bad.ID); !strings.Contains(f.Status.Message, "secret weak must hold a passphrase of 12") {
+	if f := waitFailedWithin(t, c, bad.ID, slow); !strings.Contains(f.Status.Message, "secret weak must hold a passphrase of 12") {
 		t.Errorf("message %q", f.Status.Message)
 	}
 }
