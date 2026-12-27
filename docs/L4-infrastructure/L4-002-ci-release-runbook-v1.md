@@ -6,7 +6,7 @@
 | Document ID | L4-002-ci-release-runbook-v1 |
 | Layer | L4 — Infrastructure |
 | Status | Draft |
-| Version | v12 |
+| Version | v13 |
 | Created | 2026-10-20 |
 | Last Updated | 2026-12-26 |
 | Owner | Soupler |
@@ -98,7 +98,7 @@ The Engine E2E job opens `/dev/kvm` to the runner's user with a udev rule, insta
 
 `go.yml` gains **Machines E2E** (`make e2e-machines`): the server runs in a container on the runner's Docker, and a Docker-in-Docker container acts as the second machine (ADR-042 – ADR-047). It joins, places, reaches across machines through a private network, moves a cache with its data, and cuts the agent off so an app restarts elsewhere. It runs on every pull request and becomes a required check in the same PR that adds it. The real-Docker suite (`make engine-docker`) gains the two-engine mesh test, which also uses Docker-in-Docker; GitHub's Ubuntu runners allow privileged containers.
 
-`make engine-docker` runs with `-timeout 30m` (`go test` stops a package after 10 minutes by default, and this package takes about that long; a run on 2026-10-23 was killed at 10 m while every test was passing, and left `es-system-probe` behind). The rolling-deploy test's failure message lists what Docker reports for each container, so a CI failure says why the driver and the daemon disagree.
+`make engine-docker` runs with `-timeout 30m` (`go test` stops a package after 10 minutes by default, and this package takes about that long; a run on 2026-10-23 was killed at 10 m while every test was passing, and left `es-system-probe` behind). The rolling-deploy test's failure message lists what Docker reports for each container, so a CI failure says why the driver and the daemon disagree. **Go Tests**, `make test` and `pnpm test` run with `-timeout 25m` for the same reason: `internal/cli` and `internal/reconciler` take about 10 minutes each with the race detector on a slow CI computer (stopped at 10 minutes on 2026-12-26).
 
 The same job then runs `make e2e-machines EDGE=1`: an edge machine with a relay (`L5-002` §11). It wasn't in CI until 2026-12-26, and a slow relay and a flaky check went unnoticed.
 
@@ -125,3 +125,4 @@ The same job then runs `make e2e-machines EDGE=1`: an edge machine with a relay 
 | v10 | 2026-10-27 | Soupler | §6 dependency updates: security updates on, monthly grouped version updates into `develop` (`.github/dependabot.yml`) |
 | v11 | 2026-10-27 | Soupler | §6: security PRs follow the default branch, which must be `develop`; #10 – #12 closed and made into `develop` |
 | v12 | 2026-12-26 | Soupler | §2, §5: the edge machine e2e runs in CI |
+| v13 | 2026-12-26 | Soupler | Go Tests and `make test` allow 25 minutes per package |

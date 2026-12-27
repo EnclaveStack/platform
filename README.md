@@ -322,11 +322,11 @@ You describe what you want, and the **control plane** stores it. A **reconciler*
 | v0.8 | Many machines, moving resources and the catalogue | Built |
 | v0.9 | Public access (tunnels, the gate, edge machines), connections (Supabase) and installing without building | Released as 0.9.0 |
 | v0.10 | Functions, deploy on push and previews, a standby that takes over, database TLS and setup scripts, volume backups, event alerts, and connections for Neon, Firebase, Auth0, Clerk and Sentry | Released as 0.10.0 |
-| v0.11 | Bring a product from another cloud: environments in one file, copies and switches, durable caches, private images, a command before each deploy, buckets that stay at AWS, a backup of EnclaveStack itself, and a server that stays on. A private network per project, limits per app, and data that survives a Docker clean-up | Built, not released |
+| v0.11 | Bring a product from another cloud: environments in one file, copies and switches, durable caches, private images, a command before each deploy, buckets that stay at AWS, a backup of EnclaveStack itself, and a server that stays on. A private network per project, limits per app, and data that survives a Docker clean-up | Released as 0.11.0 |
 
 Everything above is tested on all three surfaces and on real Docker. Not yet tried by hand:
 - two physical computers joined over a network, including a standby taking over;
-- the server as a service, after a restart of the computer;
+- the server as a service on Linux (on a Mac it came back by itself after a restart);
 - moving an environment between two real computers;
 - a real GitHub or GitLab webhook making a preview;
 - a few real third-party services: Slack, Discord and Telegram, a real email relay, 1Password, AWS, Doppler and Infisical, and the six connections with real accounts.

@@ -6,7 +6,7 @@
 | Document ID | L1-002-coolify-study-and-service-roadmap-v1 |
 | Layer | L1 — Vision & Strategy |
 | Status | Draft |
-| Version | v15 |
+| Version | v16 |
 | Created | 2026-10-20 |
 | Last Updated | 2026-12-26 |
 | Owner | Soupler |
@@ -100,7 +100,7 @@ Each phase adds resource kinds that work in all three surfaces (console, CLI, Op
 | | standby control plane with failover | Multi-AZ control plane | Regional control plane | machines (v0.8) |
 | | database TLS, setup script, reachable from other computers; volume backups; notifications on events | RDS TLS and parameter groups, AWS Backup for EFS, EventBridge → SNS | Cloud SQL SSL, Backup for GKE volumes, Eventarc | databases (v0.2), backups (v0.3), channels (v0.7) |
 | | connections: Neon, Firebase, Auth0, Clerk, Sentry | — | — | connections (`L2-015`) |
-| **v0.11: bring a product from another cloud** (built) | environments in one app file: up, stop, copy and switch | Multi-account environments, RDS snapshot copies, Blue/Green | Projects per environment, Database Migration Service | projects (v0.7), backups (v0.3) (`L2-017`) |
+| **v0.11: bring a product from another cloud** (released in 0.11.0) | environments in one app file: up, stop, copy and switch | Multi-account environments, RDS snapshot copies, Blue/Green | Projects per environment, Database Migration Service | projects (v0.7), backups (v0.3) (`L2-017`) |
 | | durable caches, private images (Amazon ECR included), a command before each deploy, buckets that stay at another provider, an encrypted backup of EnclaveStack itself, dumps to and from other databases | MemoryDB, ECR, ECS one-off tasks, S3, AWS Backup | Memorystore, Artifact Registry, Cloud Run jobs | caches and buckets (v0.2), backups (v0.3) |
 | | the server as a service that keeps its computer awake | — | — | — |
 | | a network per project, CPU and process limits, data that survives a Docker clean-up, no deletes in a live project | VPC per account, task limits, deletion protection | VPC per project, deletion protection | projects (v0.7), networks (v0.4) (`L2-018`) |
@@ -124,7 +124,7 @@ The catalogue (3.1) does not depend on later phases. It can start as soon as v0.
 - **0.9.0 is released** (2026-10-25): the first published release carries everything from v0.3 to v0.9, public access and connections included (ADR-054). It installs with Homebrew, a script or a container image, with no Go or Node needed. Until 1.0 a release may still change the API, the CLI or the provider.
 - **v0.10 is specified** (2026-10-26): `L2-016` closes what the roadmap still left open: functions, preview environments, a standby control plane, database TLS, setup scripts and access from other computers, volume backups, notifications on events and five more connections. Chosen with the owner: a function is a container image (not code plus a runtime), the control plane gets a standby with failover (not a consensus cluster), previews start from Git webhooks and the CLI, and the connections are Neon, Firebase, Auth0, Clerk and Sentry.
 - **0.10.0 is released** (2026-10-27) with everything in `L2-016`.
-- **v0.11 is built** (2026-12-26), unreleased: `L2-017`, `L3-003` ADR-061 – ADR-067 and `L3-004` DAR-047 – DAR-048. It came from planning the move of a real product off AWS: 13 services, one database, a cache used as a queue, and files that stay in S3. Two uses decided its shape: a stage that is a true copy of production, and a small product served from a computer at home through a relay.
+- **0.11.0 is released** (2026-12-26): `L2-017` and `L2-018`, `L3-003` ADR-061 – ADR-071 and `L3-004` DAR-047 – DAR-048. It came from planning the move of a real product off AWS: 13 services, one database, a cache used as a queue, and files that stay in S3. Two uses decided its shape: a stage that is a true copy of production, and a small product served from a computer at home through a relay.
 
 ## Version history
 
@@ -145,3 +145,4 @@ The catalogue (3.1) does not depend on later phases. It can start as soon as v0.
 | v13 | 2026-10-26 | Soupler | v0.3 – v0.9 marked released in 0.9.0; function moved to v0.10; v0.10 specified (`L2-016`) |
 | v14 | 2026-12-26 | Soupler | v0.10 released; v0.11 (portable environments, `L2-017`) built |
 | v15 | 2026-12-26 | Soupler | v0.11: a network per project, limits, protection of data (`L2-018`) |
+| v16 | 2026-12-26 | Soupler | v0.11 released |

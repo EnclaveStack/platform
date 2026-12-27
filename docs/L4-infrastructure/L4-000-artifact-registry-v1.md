@@ -26,7 +26,7 @@ Registry of every artifact in layer **L4 — Infrastructure & Deployment** (envi
 | Document ID | Title | Status | Version | Owner | Last Updated |
 |---|---|---|---|---|---|
 | L4-001-local-dev-setup-v1 | Local Development Setup & Smoke Runbook | Draft | v21 | Soupler | 2026-12-26 |
-| L4-002-ci-release-runbook-v1 | CI Pipeline and Release Runbook | Draft | v12 | Soupler | 2026-12-26 |
+| L4-002-ci-release-runbook-v1 | CI Pipeline and Release Runbook | Draft | v13 | Soupler | 2026-12-26 |
 
 ## Version history
 
