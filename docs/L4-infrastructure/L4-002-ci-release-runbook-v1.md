@@ -6,9 +6,9 @@
 | Document ID | L4-002-ci-release-runbook-v1 |
 | Layer | L4 — Infrastructure |
 | Status | Draft |
-| Version | v13 |
+| Version | v14 |
 | Created | 2026-10-20 |
-| Last Updated | 2026-12-26 |
+| Last Updated | 2026-12-27 |
 | Owner | Soupler |
 | Reviewers | Soupler |
 | Copyright | © 2026 Soupler |
@@ -108,6 +108,8 @@ The same job then runs `make e2e-machines EDGE=1`: an edge machine with a relay 
 - **Version updates** follow `.github/dependabot.yml`: once a month, one grouped PR each for Go modules (`go.mod`), the pnpm workspace (`console`, `packages/*`), GitHub Actions and the `Dockerfile` base image, all into `develop`. Titles are `chore(deps): …`, which the PR Metadata check accepts. Dependabot PRs skip the `## Docs update` block (`L0-005` §2).
 - An update PR runs every required check, as any PR does, and is merged only when they pass. One that breaks a test is fixed in its own PR or closed. Dependabot doesn't retry a version that was closed.
 - Not covered: the images EnclaveStack runs for users (PostgreSQL, Redis, MinIO and the rest) are pinned in Go code, and pinned by digest where ADR-013 says so. They are upgraded by hand, with their own tests.
+- **The Go version is part of what we ship.** CI and the Release workflow build with the `toolchain` line in `go.mod`; the `go` line above it is only the oldest version that can build the source. Dependabot raises no alert for Go's own standard library, so before a release set `toolchain` to the newest patch of that Go version ([go.dev/dl](https://go.dev/dl/)) and run `GOTOOLCHAIN=<that version> go run golang.org/x/vuln/cmd/govulncheck@latest ./...`. It lists the vulnerabilities that EnclaveStack's code can reach, and must find none.
+- **Known and left open:** the alerts for `github.com/docker/docker`. They are bugs in the Docker engine, and that module has no fixed version. EnclaveStack uses only its client, and `govulncheck` finds no call into the affected code. Users get those fixes by updating Docker itself.
 
 ## Version history
 
@@ -126,3 +128,4 @@ The same job then runs `make e2e-machines EDGE=1`: an edge machine with a relay 
 | v11 | 2026-10-27 | Soupler | §6: security PRs follow the default branch, which must be `develop`; #10 – #12 closed and made into `develop` |
 | v12 | 2026-12-26 | Soupler | §2, §5: the edge machine e2e runs in CI |
 | v13 | 2026-12-26 | Soupler | Go Tests and `make test` allow 25 minutes per package |
+| v14 | 2026-12-27 | Soupler | §6: the Go version of releases is the `toolchain` line in `go.mod`; scan with `govulncheck` before a release |
