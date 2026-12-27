@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -62,6 +63,27 @@ func (a *app) startEmptyCmd() *cobra.Command {
 	cmd.Flags().BoolVarP(&yes, "yes", "y", false, "don't ask for confirmation")
 	cmd.Flags().BoolVar(&wait, "wait", false, "wait until ready")
 	return cmd
+}
+
+// placedWait is how long the memory warning waits for a new resource to get its machine.
+const placedWait = 3 * time.Second
+
+// placed waits until the server has given a new resource its machine: before that, its memory counts nowhere.
+// It gives up when nothing fits (the message says so) or after placedWait; the warning is only a hint.
+func (a *app) placed(ctx context.Context, c *client.Client, r api.Resource) {
+	ctx, cancel := context.WithTimeout(ctx, placedWait)
+	defer cancel()
+	for r.Status.Phase == api.PhasePending && r.Status.Message == "" {
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(100 * time.Millisecond):
+		}
+		var err error
+		if r, err = c.GetResource(ctx, r.ID); err != nil {
+			return
+		}
+	}
 }
 
 // warnMemory says which machines promise more memory than they have (LIM-06). It is a hint: what can't be

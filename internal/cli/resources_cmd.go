@@ -470,6 +470,7 @@ func (a *app) create(ctx context.Context, kind api.Kind, name string, spec any, 
 	if !wait {
 		fmt.Fprintf(a.io.Err, "Creating %s %s. Follow it with: enclave get %s %s\n", kind, name, kind, name)
 	}
+	a.placed(ctx, c, r)
 	a.warnMemory(ctx, c)
 	return a.finish(ctx, c, r, wait)
 }
@@ -491,6 +492,7 @@ func (a *app) update(ctx context.Context, kind api.Kind, name string, patch map[
 	if err != nil {
 		return err
 	}
+	a.placed(ctx, c, r)
 	a.warnMemory(ctx, c)
 	return a.finish(ctx, c, r, wait)
 }

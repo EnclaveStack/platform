@@ -1,9 +1,15 @@
 package cli_test
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/enclavestack/platform/internal/cli"
 	"github.com/enclavestack/platform/internal/domain"
@@ -97,6 +103,11 @@ func TestAMachineThatPromisesTooMuchMemoryIsNamed(t *testing.T) {
 	h := newHarness(t)
 	h.login()
 	h.env.Fake.SetMemory(1 << 30)
+	for deadline := time.Now().Add(20 * time.Second); !strings.Contains(h.mustRun("machine", "ls").out, "of 1.0 GiB"); time.Sleep(50 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("the machine's memory never changed: %s", h.run("machine", "ls").out)
+		}
+	}
 	if r := h.mustRun("app", "create", "small", "--image", "nginx:1.27-alpine", "--wait"); strings.Contains(r.err, "promises") {
 		t.Errorf("there is room: %s", r.err)
 	}
@@ -106,5 +117,52 @@ func TestAMachineThatPromisesTooMuchMemoryIsNamed(t *testing.T) {
 	}
 	if r := h.mustRun("app", "update", "large", "--memory", "256", "--wait"); strings.Contains(r.err, "promises") {
 		t.Errorf("there is room again: %s", r.err)
+	}
+}
+
+// A new app has no machine until the server has placed it, and only then is its memory counted. A busy server
+// takes a moment: the warning waits for it, with and without --wait.
+func TestTheMemoryWarningWaitsUntilTheAppIsPlaced(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		args []string
+	}{{"with wait", []string{"--wait"}}, {"without wait", nil}} {
+		t.Run(tc.name, func(t *testing.T) {
+			var reads atomic.Int32
+			res := func(phase api.Phase) api.Resource {
+				r := api.Resource{ID: "app_1", Kind: api.KindApp, Name: "large", Generation: 1}
+				r.Status.Phase, r.Status.ObservedGeneration = phase, 1
+				return r
+			}
+			reply := func(w http.ResponseWriter, v any) {
+				w.Header().Set("Content-Type", "application/json")
+				_ = json.NewEncoder(w).Encode(v)
+			}
+			mux := http.NewServeMux()
+			mux.HandleFunc("POST /api/v1/resources", func(w http.ResponseWriter, _ *http.Request) { reply(w, res(api.PhasePending)) })
+			mux.HandleFunc("GET /api/v1/resources/app_1", func(w http.ResponseWriter, _ *http.Request) {
+				if reads.Add(1) < 3 {
+					reply(w, res(api.PhasePending))
+					return
+				}
+				reply(w, res(api.PhaseReady))
+			})
+			mux.HandleFunc("GET /api/v1/machines", func(w http.ResponseWriter, _ *http.Request) {
+				m := api.MachineSummary{Name: "main", MemoryTotalBytes: 1 << 30}
+				if reads.Load() >= 3 {
+					m.MemoryReservedBytes = 2 << 30
+				}
+				reply(w, map[string]any{"items": []api.MachineSummary{m}})
+			})
+			srv := httptest.NewServer(mux)
+			defer srv.Close()
+			vars := map[string]string{"ENCLAVE_CONFIG": t.TempDir() + "/config.json", "ENCLAVE_SERVER": srv.URL, "ENCLAVE_TOKEN": "es_pat_test"}
+			var out, errb bytes.Buffer
+			io := cli.IO{In: strings.NewReader(""), Out: &out, Err: &errb, Getenv: func(k string) string { return vars[k] }}
+			code := cli.Run(context.Background(), append([]string{"--timeout", "20s", "app", "create", "large", "--image", "nginx:1.27-alpine", "--memory", "2048"}, tc.args...), io)
+			if code != 0 || !strings.Contains(errb.String(), "main promises") {
+				t.Errorf("no warning: %d %s", code, errb.String())
+			}
+		})
 	}
 }
