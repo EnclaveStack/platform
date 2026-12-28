@@ -6,9 +6,9 @@
 | Document ID | L3-006-security-architecture-v1 |
 | Layer | L3 — Architecture |
 | Status | Draft |
-| Version | v17 |
+| Version | v18 |
 | Created | 2026-10-20 |
-| Last Updated | 2026-12-26 |
+| Last Updated | 2026-12-28 |
 | Owner | Soupler |
 | Reviewers | Soupler |
 | Copyright | © 2026 Soupler |
@@ -228,6 +228,18 @@ The point of this feature is to let the internet in, so every control below star
 - **Limits of this.** Containers share the computer's kernel. EnclaveStack is for apps of one owner or team, not for running code of people who don't trust each other. Someone who can use Docker on the machine can read and delete everything.
 - **The published port of a database** listens on `127.0.0.1`. On a Mac, containers can reach the Mac's own loopback ports through the address Docker Desktop or Colima gives the host, so the password is what protects it there.
 
+## 17 · Reading tables (`L2-019`, ADR-072)
+
+- **Who.** An editor or owner of the project, or a token with write access: the same people who can read the database's password. A viewer gets `403`.
+- **Only reading.** PostgreSQL refuses writes in the session and the transaction. The client can't send SQL: it names a table, a column and a comparison, and EnclaveStack writes the question.
+- **Injection.** Names must exist in the catalogue and are quoted. A filter's text is sent as hexadecimal. Tests run both against a real server.
+- **Hidden columns** are found by the words in their name: password, passphrase, secret, token, credential, otp, totp, cvv, salt, api key, private key and the like. The database doesn't send their value, and they can't be sorted or filtered by, which would give the value away bit by bit. A secret in a column with an ordinary name is **not** recognised.
+- **Trace.** The audit log has who opened which table and which hidden columns they showed. Logs, events and the audit log never have a value or a filter's text. Answers are `Cache-Control: no-store`.
+- **Load.** At most 100 rows, 500 characters a value, 4 MiB an answer, 5 seconds a question.
+- **Limits of this.** A view runs its owner's functions. They can't write, but a function in an untrusted language can still do what it likes on the server: that is so for every program that opens the view.
+
+- **Connections** (`L2-019` OUT-04) shows hosts, buckets, zones and names of secrets to everyone who can see the project, as the resources themselves do. Paths of webhook and log addresses are left out, because they can hold a key.
+
 ## Version history
 
 | Version | Date | Author | Summary of changes |
@@ -249,3 +261,4 @@ The point of this feature is to let the internet in, so every control below star
 | v15 | 2026-10-24 | Soupler | §14 public access: home exposure, isolation per tunnel, the gate (sessions, sign-in, headers, failing closed, its listener), connectors, credentials, Cloudflare's view, edge machines, the edge join, PROXY protocol, quick links (L2-014) |
 | v16 | 2026-12-25 | Soupler | §15: registry credentials, before-deploy, control-plane backups, outside buckets, copies between environments and the live mark (`L2-017`) |
 | v17 | 2026-12-26 | Soupler | §16: networks between projects, container permissions, limits, what protects data (`L2-018`) |
+| v18 | 2026-12-28 | Soupler | §17: who can read tables, only reading, hidden columns, trace; what Connections shows (`L2-019`) |

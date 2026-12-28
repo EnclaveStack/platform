@@ -430,6 +430,11 @@ type Driver interface {
 	DumpMasked(ctx context.Context, in EnsureInput, rules api.CopyRules, w io.Writer) ([]api.CopyPart, error)
 	Empty(ctx context.Context, in EnsureInput) error
 
+	// Tables lists a PostgreSQL database's tables, and Rows reads a page of one; neither can change anything
+	// (ADR-072). What was asked for wrongly is a permanent error that says so.
+	Tables(ctx context.Context, in EnsureInput) ([]api.TableInfo, error)
+	Rows(ctx context.Context, in EnsureInput, q api.RowQuery) (api.RowPage, error)
+
 	// EnsureVolume creates a filesystem volume's engine volume if it is missing (ADR-027); Delete removes
 	// it, and Health reports it missing. VolumeUsage reports the bytes its files use.
 	EnsureVolume(ctx context.Context, r *domain.Resource) error

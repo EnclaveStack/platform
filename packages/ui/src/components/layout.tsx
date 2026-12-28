@@ -1,4 +1,4 @@
-import { Children, Fragment, useId, type HTMLAttributes, type ReactNode, type TableHTMLAttributes } from 'react';
+import { Children, Fragment, useEffect, useId, useRef, useState, type HTMLAttributes, type ReactNode, type TableHTMLAttributes } from 'react';
 import { ChevronDown } from 'lucide-react';
 import { cx } from './primitives';
 
@@ -14,6 +14,8 @@ export function LogoMark({ size = 28 }: { size?: number }) {
     </svg>
   );
 }
+
+const MAIN_ID = 'main';
 
 export function Brand() {
   return (
@@ -31,6 +33,7 @@ export function Brand() {
 export function Shell({ sidebar, children, menuOpen, onCloseMenu, rail = false }: { sidebar: ReactNode; children: ReactNode; menuOpen: boolean; onCloseMenu: () => void; rail?: boolean }) {
   return (
     <div className="es-shell" data-rail={rail}>
+      <button type="button" className="es-btn es-btn-dark es-skip" onClick={() => document.getElementById(MAIN_ID)?.focus()}>Skip to content</button>
       {menuOpen && <button type="button" className="es-shell-scrim" aria-label="Close menu" onClick={onCloseMenu} />}
       {sidebar}
       <div className="es-main">{children}</div>
@@ -245,8 +248,9 @@ export function BackSlot({ children }: { children: ReactNode }) {
   return <div className="es-back">{children}</div>;
 }
 
+/** The page's own content: the one main landmark, and where "Skip to content" goes. */
 export function Page({ children }: { children: ReactNode }) {
-  return <div className="es-page">{children}</div>;
+  return <main className="es-page" id={MAIN_ID} tabIndex={-1}>{children}</main>;
 }
 
 export function PageHead({ title, lede }: { title: ReactNode; lede?: ReactNode }) {
@@ -258,10 +262,22 @@ export function PageHead({ title, lede }: { title: ReactNode; lede?: ReactNode }
   );
 }
 
-export function Table({ children, ...rest }: Omit<TableHTMLAttributes<HTMLTableElement>, 'className' | 'style'>) {
+/** `values`: the last column holds a value, not actions, and lines up with its heading. */
+export function Table({ values, children, ...rest }: Omit<TableHTMLAttributes<HTMLTableElement>, 'className' | 'style'> & { values?: boolean }) {
+  // A table wider than its place scrolls sideways, which the keyboard can do only when it has focus.
+  const wrap = useRef<HTMLDivElement>(null);
+  const [scrolls, setScrolls] = useState(false);
+  useEffect(() => {
+    const el = wrap.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const seen = new ResizeObserver(() => setScrolls(el.scrollWidth > el.clientWidth));
+    seen.observe(el);
+    if (el.firstElementChild) seen.observe(el.firstElementChild);
+    return () => seen.disconnect();
+  }, []);
   return (
-    <div className="es-table-wrap">
-      <table className="es-table" {...rest}>{children}</table>
+    <div className="es-table-wrap" ref={wrap} tabIndex={scrolls ? 0 : undefined} role={scrolls ? 'group' : undefined} aria-label={scrolls ? `${rest['aria-label'] ?? 'Table'}, scrolls sideways` : undefined}>
+      <table className={cx('es-table', values && 'es-table-values')} {...rest}>{children}</table>
     </div>
   );
 }

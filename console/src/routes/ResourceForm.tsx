@@ -16,7 +16,7 @@ import { useProject } from '../lib/project';
 import { hasInternet, PlacementFields, RuleEditor, ruleRows, rulesOf, TargetChecklist, TargetEditor, targetRows, targetsOf, type RuleRow, type TargetRow } from '../components/NetworkingFields';
 import { fromRows, KeyValueEditor, toRows, type Row } from '../components/KeyValueEditor';
 import { CPUField, limitsFrom, limitsOf, PermissionsField } from '../components/LimitFields';
-import { inSentence, sectionByKind } from '../lib/sections';
+import { sectionByKind } from '../lib/sections';
 import { useLoad } from '../lib/useLoad';
 import { describeSchedule, nextRuns } from '../lib/schedule';
 import { cidrSize, parseCidr, validateName, validateNetwork, validateSpec, type FieldErrors } from '../lib/validation';
@@ -604,9 +604,9 @@ export function ResourceForm({ kind, existing, onDone, onReload, initialApp, ini
           <Input id="f-name" mono value={name} readOnly aria-readonly="true" />
         </Field>
       ) : (
-        <Field id="f-name" label="Name" hint={`3–40 lowercase letters, numbers or hyphens. Other ${inSentence(section.label)} in ${project} can't share it.`} error={err('name')}>
+        <Field id="f-name" label="Name" hint={`3–40 lowercase letters, numbers or hyphens. Each ${section.noun} in ${project} needs its own.`} error={err('name')}>
           <Input id="f-name" mono value={name} onChange={(e) => setName(e.target.value)} onBlur={onBlur} autoComplete="off" spellCheck={false}
-            aria-invalid={Boolean(err('name'))} aria-describedby={describedBy('f-name', err('name'), true)} placeholder={`my-${section.noun.replace(' ', '-')}`} />
+            aria-invalid={Boolean(err('name'))} aria-describedby={describedBy('f-name', err('name'), true)} placeholder={`my-${section.noun.toLowerCase().replace(' ', '-')}`} />
         </Field>
       )}
 
@@ -1023,7 +1023,7 @@ export function ResourceForm({ kind, existing, onDone, onReload, initialApp, ini
             <Field id="f-dest-kind" label="Destination" error={err('spec.destination')}
               hint={destKind === 'bucket' ? 'A bucket on this machine. For protection against losing the machine, use external S3.' : 'Any S3-compatible service: AWS S3, Backblaze B2, Cloudflare R2, Wasabi.'}>
               <Select id="f-dest-kind" value={destKind} onChange={(e) => setDestKind(e.target.value as 'bucket' | 's3')}>
-                <option value="bucket">A EnclaveStack bucket</option>
+                <option value="bucket">An EnclaveStack bucket</option>
                 <option value="s3">External S3</option>
               </Select>
             </Field>

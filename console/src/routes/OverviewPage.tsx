@@ -1,5 +1,5 @@
 import {
-  Alert, Button, buttonClass, Card, Columns, EmptyState, Icons, Inline, Page, PageHeader, ProgressBar, Row, Rows, Skeleton, Stack, StatRow, StatTile, Text,
+  Alert, Button, buttonClass, Card, Chip, Columns, EmptyState, Icons, Inline, Page, PageHeader, ProgressBar, Row, Rows, Skeleton, Stack, StatRow, StatTile, Text,
   useToast,
 } from '@enclavestack/ui';
 import { useState } from 'react';
@@ -12,7 +12,9 @@ import { inProgress, StatusBadge } from '../components/StatusBadge';
 import { formatAgo, formatBytes, percentOf } from '../lib/format';
 import { useProject } from '../lib/project';
 import { isNavPage, NAV_GROUPS, sectionByKind, sectionBySlug } from '../lib/sections';
+import { countServices } from '../lib/services';
 import { useLoad } from '../lib/useLoad';
+import { byProvider } from './ConnectionsPage';
 import { usePolling } from '../lib/usePolling';
 
 // The overview (CON-65, L2.5-002 §16): the whole picture on one page, from what the console already loads.
@@ -31,9 +33,15 @@ export function needsAttention(resources: Resource[]): Resource[] {
   return resources.filter((r) => r.status.phase === 'failed' || (r.kind === 'alert' && r.outputs.state === 'firing'));
 }
 
-export function summaryLine(attention: number): string {
-  if (attention === 0) return 'Everything is running.';
-  return `${attention} ${attention === 1 ? 'resource needs' : 'resources need'} attention.`;
+/** The state of everything in one sentence (L2-019 SVC-03): only what is so. */
+export function summaryLine(attention: number, services: { total: number; stopped: number; changing: number }): string {
+  const { total, stopped, changing } = services;
+  if (attention > 0) return `${attention} ${attention === 1 ? 'resource needs' : 'resources need'} attention.`;
+  if (total === 0) return 'No services yet.';
+  if (stopped === total) return total === 1 ? 'The only service is stopped.' : `All ${total} services are stopped.`;
+  if (stopped > 0) return `${stopped} of ${total} services ${stopped === 1 ? 'is' : 'are'} stopped.`;
+  if (changing > 0) return `${changing} of ${total} services ${changing === 1 ? 'is' : 'are'} starting or changing.`;
+  return 'Everything is running.';
 }
 
 function linkTo(r: Resource): string {
@@ -47,6 +55,7 @@ export function OverviewPage() {
   const resources = useLoad(`overview:${project}`, () => api.listResources(undefined, project || undefined));
   const machine = useLoad('overview-machine', () => api.getMachine());
   const machines = useLoad('overview-machines', () => api.listMachines());
+  const connections = useLoad(`overview-connections:${project}`, () => api.listConnections(project || undefined));
   const [retrying, setRetrying] = useState<string | null>(null);
   // Follow anything in progress every second, as the sections do (L2.5-002 §4); otherwise every 10 s.
   const busy = (resources.data ?? []).some((r) => inProgress(r.status.phase));
@@ -56,7 +65,7 @@ export function OverviewPage() {
 
   const live = (resources.data ?? []).filter((r) => r.status.phase !== 'deleting');
   const attention = needsAttention(live);
-  const running = live.filter((r) => r.status.phase === 'ready').length;
+  const services = countServices(live);
   const recent = [...live].sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt)).slice(0, RECENT);
   const online = (machines.data ?? []).filter((m) => m.state === 'online').length;
   const m = machine.data;
@@ -87,7 +96,7 @@ export function OverviewPage() {
 
   return (
     <Page>
-      <PageHeader label="Overview" title={greeting()} lede={resources.data ? summaryLine(attention.length) : 'Looking at everything…'} actions={quick} />
+      <PageHeader label="Overview" title={greeting()} lede={resources.data ? summaryLine(attention.length, services) : 'Looking at everything…'} actions={quick} />
       {resources.error && (
         <Alert>
           <Inline justify="between">
@@ -103,7 +112,8 @@ export function OverviewPage() {
         </Alert>
       )}
       <StatRow label="Headline numbers">
-        <StatTile label="Running" icon={<Icons.Activity />} value={running} note={resources.data ? `of ${live.length} resources` : '…'} tone="ok" />
+        <StatTile label="Running" icon={<Icons.Activity />} value={services.running} tone="ok" linked
+          note={<Link to={`/running${search}`}>{resources.data ? `of ${services.total} ${services.total === 1 ? 'service' : 'services'}` : 'See services'}</Link>} />
         <StatTile label="Need attention" icon={<Icons.CircleAlert />} value={attention.length} note="failed or alerting" tone={attention.length ? 'bad' : 'plain'} />
         <StatTile label="Machines online" icon={<Icons.Server />} value={machines.data ? `${online} of ${machines.data.length}` : '…'} note={<Link to="/machines">See machines</Link>} />
         <StatTile label="Memory reserved" icon={<Icons.HardDrive />} value={m ? formatBytes(m.memoryReservedBytes) : '…'}
@@ -113,9 +123,10 @@ export function OverviewPage() {
         <Card as="section" title="This machine">
           <MachineDashboard initialRange="24h" />
         </Card>
+        <Stack gap={4}>
         <Card as="section" title="Needs attention">
           {!resources.data ? <Skeleton shape="block" /> : attention.length === 0 ? (
-            <EmptyState icon={<Icons.ShieldCheck />} title="Nothing needs attention">Every resource is running and no alert is firing.</EmptyState>
+            <EmptyState icon={<Icons.ShieldCheck />} title="Nothing needs attention">No resource failed and no alert is firing.</EmptyState>
           ) : (
             <Rows>
               {attention.map((r) => (
@@ -132,6 +143,15 @@ export function OverviewPage() {
             </Rows>
           )}
         </Card>
+        <Card as="section" title="Outside providers">
+          <Stack gap={3}>
+            {connections.data && (connections.data.length === 0 ? <Text size="sm" tone="subtle">Nothing outside is connected.</Text> : (
+              <Inline gap={2} wrap>{byProvider(connections.data).map((p) => <Chip key={p.provider}>{p.title}</Chip>)}</Inline>
+            ))}
+            <Link to={`/connections${search}`}><Text size="sm">See connections</Text></Link>
+          </Stack>
+        </Card>
+        </Stack>
       </Columns>
       <Columns ratio="even">
         <Card as="section" title="Recently changed">
@@ -152,7 +172,7 @@ export function OverviewPage() {
             </Rows>
           )}
         </Card>
-        <Card as="section" title="What's running">
+        <Card as="section" title="What you have">
           <Rows>
             {NAV_GROUPS.map((g) => {
               const kinds = g.items.filter((i) => !isNavPage(i)).map((i) => sectionBySlug(i)).filter((s) => s !== undefined);

@@ -26,11 +26,11 @@ Registry of every artifact in layer **L3 — Architecture** (system design, ADRs
 | Document ID | Title | Status | Version | Owner | Last Updated |
 |---|---|---|---|---|---|
 | L3-001-system-architecture-v1 | System Architecture | Draft | v21 | Soupler | 2026-12-26 |
-| L3-002-console-api-contract-v1 | Control-Plane API Contract | Draft | v31 | Soupler | 2026-12-26 |
-| L3-003-architecture-decision-records-v1 | Architecture Decision Records | Draft | v25 | Soupler | 2026-12-27 |
+| L3-002-console-api-contract-v1 | Control-Plane API Contract | Draft | v32 | Soupler | 2026-12-28 |
+| L3-003-architecture-decision-records-v1 | Architecture Decision Records | Draft | v26 | Soupler | 2026-12-28 |
 | L3-004-decision-analysis-records-v1 | Decision Analysis and Resolution (DAR) Records | Draft | v11 | Soupler | 2026-12-25 |
 | L3-005-data-model-v1 | Data Model | Draft | v19 | Soupler | 2026-12-26 |
-| L3-006-security-architecture-v1 | Security Architecture and Threat Model | Draft | v17 | Soupler | 2026-12-26 |
+| L3-006-security-architecture-v1 | Security Architecture and Threat Model | Draft | v18 | Soupler | 2026-12-28 |
 | L3-007-reliability-observability-v1 | Reliability and Observability | Draft | v16 | Soupler | 2026-12-26 |
 
 ## Version history

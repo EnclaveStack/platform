@@ -5,7 +5,7 @@ import type {
   AlertCondition, AlertSpec, ChannelSpec, ChannelType, ConditionType, DashboardSpec, Kind, LogDestination, LogExportSpec, Resource, SecretStoreProvider, SecretStoreSpec, Widget,
 } from '../api/types';
 import { useApi } from '../api/context';
-import { logDestinationType, MACHINE_REF, MACHINE_REF_PREFIX, metricOf } from '../lib/operate';
+import { CHANNEL_WORDS, logDestinationType, MACHINE_REF, MACHINE_REF_PREFIX, metricOf } from '../lib/operate';
 import { useLoad } from '../lib/useLoad';
 import type { FieldErrors } from '../lib/validation';
 
@@ -51,13 +51,6 @@ const EVENT_WORDS: Record<(typeof RULES.notifiableEvents)[number], string> = {
   certificate_renewed: 'Certificate renewed',
   preview_created: 'A preview was made',
   preview_deleted: 'A preview was deleted',
-};
-const CHANNEL_WORDS: Record<ChannelType, [string, string]> = {
-  email: ['Email', 'Through an email service of this project.'],
-  webhook: ['Webhook', 'JSON POSTed to your URL, signed if you give a secret.'],
-  slack: ['Slack', 'An incoming webhook of a Slack channel.'],
-  discord: ['Discord', 'A webhook of a Discord channel.'],
-  telegram: ['Telegram', 'A bot posts to a chat.'],
 };
 const PROVIDER_WORDS: Record<SecretStoreProvider, [string, string]> = {
   vault: ['HashiCorp Vault or OpenBao', 'A KV v2 secrets engine, signed in with a token.'],

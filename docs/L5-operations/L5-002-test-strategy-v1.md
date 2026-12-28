@@ -6,9 +6,9 @@
 | Document ID | L5-002-test-strategy-v1 |
 | Layer | L5 — Operations |
 | Status | Draft |
-| Version | v23 |
+| Version | v24 |
 | Created | 2026-10-20 |
-| Last Updated | 2026-12-26 |
+| Last Updated | 2026-12-28 |
 | Owner | Soupler |
 | Reviewers | Soupler |
 | Copyright | © 2026 Soupler |
@@ -193,6 +193,8 @@ CI runs `make engine-qemu` on a Linux runner with `/dev/kvm` (`L4-002`); macOS H
 | `internal/engine/docker/isolation_test.go` (real Docker) | A stopped database survives a clean-up and is lost without the keeper; the keeper follows the volumes; helper images that were removed are built again; limits and permissions as the kernel sees them; two projects can't reach each other. Its clean-ups are limited to the test's own resource, so it can't touch anything else on that Docker |
 | `tests/e2e/machines_test.go` | A project's network across two machines, closed to `default` |
 | `internal/cli`, `internal/provider`, `console/src/isolation-flows.test.tsx` | CLI-79 – CLI-81, TF-65, TF-66, CON-95 – CON-98 |
+| `pkg/api/tables_test.go`, `internal/engine/docker/tables_test.go` (real PostgreSQL 15 – 17), `internal/httpapi/tables_test.go`, `internal/agent`, `internal/cli`, `internal/provider/tables_test.go`, `console/src/tables-flows.test.tsx`, `console/src/overview.test.tsx` | `L2-019`: SVC-01 – SVC-05, TBL-01 – TBL-08, CON-99, CON-100, CLI-82, CLI-83, TF-67 |
+| `pkg/api/connections_test.go`, `internal/httpapi/connections_test.go`, `internal/cli`, `internal/provider/tables_test.go`, `console/src/connections-flows.test.tsx` | `L2-019`: OUT-01 – OUT-06, CON-101 – CON-108, CLI-84, TF-68 |
 
 The unlimited commands (`docker system prune --all --volumes`, `docker volume prune --all`) are run by hand on a throwaway engine: `L5-001` §2m. Doing that on 2026-12-26 found that a stopped project couldn't start again, because the driver remembered a helper image that was gone; `internal/reconciler/builds_test.go` holds the same for apps built from Git.
 
@@ -223,3 +225,4 @@ The unlimited commands (`docker system prune --all --volumes`, `docker volume pr
 | v21 | 2026-12-26 | Soupler | §12 portable environments suites (`L2-017`); the edge machine e2e runs in CI |
 | v22 | 2026-12-26 | Soupler | §13 isolation and data protection suites (`L2-018`) |
 | v23 | 2026-12-26 | Soupler | §12: the service checked after a restart on a Mac |
+| v24 | 2026-12-28 | Soupler | Tests of running services and tables (`L2-019`) |

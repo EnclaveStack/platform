@@ -12,7 +12,7 @@ export function RequireAuth() {
   const location = useLocation();
   if (state.status === 'loading') return <Splash />;
   if (state.status === 'signed-out') {
-    return <Navigate to={state.setupRequired ? '/setup' : '/login'} replace state={{ from: location.pathname }} />;
+    return <Navigate to={state.setupRequired ? '/setup' : '/login'} replace state={{ from: location.pathname + location.search + location.hash }} />;
   }
   return <Outlet />;
 }

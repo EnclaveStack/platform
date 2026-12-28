@@ -102,6 +102,11 @@ func decodeAs[T any](raw json.RawMessage) (any, error) {
 
 type resourceArgs struct{ R *domain.Resource }
 
+type rowsArgs struct {
+	In    wireInput
+	Query api.RowQuery
+}
+
 type maskedArgs struct {
 	In    wireInput
 	Rules api.CopyRules

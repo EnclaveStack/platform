@@ -349,7 +349,7 @@ func Start(ctx context.Context, cfg Config, logOut io.Writer) (*Running, error) 
 		Messaging: rec.Broker, Mail: mailClient, Metrics: metrics, Objects: opener}
 	authSvc.SendMail = resSvc.SendSystemEmail // invite links (IAM-04)
 	resSvc.MachineOnline = mgr.Online
-	resSvc.Copier, resSvc.CopiesDir = rec, rec.CopiesDir
+	resSvc.Copier, resSvc.Tables, resSvc.CopiesDir = rec, rec, rec.CopiesDir
 	idem := &service.Idempotency{Store: st, Now: time.Now}
 	var listenURL string // set once the listener is bound
 	serverURL := func(context.Context) string { return service.ServerURL(cfg.ConsoleURL, listenURL) }

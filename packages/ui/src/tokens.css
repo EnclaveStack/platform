@@ -86,6 +86,8 @@
   --es-side-hover: #FFFFFF12;
   --es-side-active: #FFFFFF1F;
   --es-side-accent: #9AABFF;
+  --es-side-ok: #7EE2A8;
+  --es-side-bad: #FF9C9C;
   --es-side-shadow: 0 30px 60px -30px #1215158C;
   --es-shadow-pop: 0 0 0 1px var(--es-hair-strong), 0 24px 60px -18px #11151366;
   --es-scrim: #11151366;
@@ -197,6 +199,8 @@
     --es-side-hover: #FFFFFF12;
     --es-side-active: #FFFFFF1F;
     --es-side-accent: #9AABFF;
+    --es-side-ok: #7EE2A8;
+    --es-side-bad: #FF9C9C;
     --es-side-shadow: 0 0 0 1px #FFFFFF0F, 0 30px 60px -30px #000000CC;
     color-scheme: dark;
   }
@@ -249,6 +253,8 @@
   --es-side-hover: #FFFFFF12;
   --es-side-active: #FFFFFF1F;
   --es-side-accent: #9AABFF;
+  --es-side-ok: #7EE2A8;
+  --es-side-bad: #FF9C9C;
   --es-side-shadow: 0 0 0 1px #FFFFFF0F, 0 30px 60px -30px #000000CC;
   color-scheme: dark;
 }

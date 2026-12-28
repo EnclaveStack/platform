@@ -1,5 +1,5 @@
 import { MACHINE_METRICS, METRICS, RULES, type MetricUnit } from '../api/generated';
-import type { AlertSpec, ChannelSpec, DashboardSpec, Kind, LogExportSpec, LogHttp, SecretSource, SecretStoreSpec } from '../api/types';
+import type { AlertSpec, ChannelSpec, ChannelType, DashboardSpec, Kind, LogExportSpec, LogHttp, SecretSource, SecretStoreSpec } from '../api/types';
 import { formatBytes } from './format';
 import { normalizePrefix, validateEmail, validateName, validWebhookUrl, type FieldErrors } from './validation';
 
@@ -296,6 +296,15 @@ export function validateSecretSource(src: SecretSource): FieldErrors {
   if ([...(src.field ?? '')].length > RULES.secretFieldMax || /[\r\n]/.test(src.field ?? '')) e['spec.source.field'] = 'Use at most 128 characters.';
   return e;
 }
+
+/** Each channel type's title, and what it is. */
+export const CHANNEL_WORDS: Record<ChannelType, [string, string]> = {
+  email: ['Email', 'Through an email service of this project.'],
+  webhook: ['Webhook', 'JSON POSTed to your URL, signed if you give a secret.'],
+  slack: ['Slack', 'An incoming webhook of a Slack channel.'],
+  discord: ['Discord', 'A webhook of a Discord channel.'],
+  telegram: ['Telegram', 'A bot posts to a chat.'],
+};
 
 // ─── Formatting ─────────────────────────────────────────────────────────
 

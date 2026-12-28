@@ -111,6 +111,7 @@ func New(a *service.Auth, res *service.Resources, idem *service.Idempotency, rea
 	s.route(mux, "GET /api/v1/machine/ca", signedIn, s.getRootCA)
 	s.route(mux, "GET /api/v1/machine/metrics", signedIn, s.machineMetrics)
 	s.route(mux, "GET /api/v1/resources", signedIn, s.listResources)
+	s.route(mux, "GET /api/v1/connections", signedIn, s.listConnections)
 	s.route(mux, "POST /api/v1/resources", signedIn, s.createResource)
 	s.route(mux, "GET /api/v1/resources/{id}", viewer, s.getResource)
 	s.route(mux, "PATCH /api/v1/resources/{id}", editor, s.updateResource)
@@ -142,6 +143,9 @@ func New(a *service.Auth, res *service.Resources, idem *service.Idempotency, rea
 	s.route(mux, "PUT /api/v1/resources/{id}/objects/{key...}", editor, s.putObject)
 	s.route(mux, "GET /api/v1/resources/{id}/objects/{key...}", editor, s.getObject)
 	s.route(mux, "DELETE /api/v1/resources/{id}/objects/{key...}", editor, s.deleteObject)
+	// A database's tables (L3-002 §21.2): rows need an editor, as its password does.
+	s.route(mux, "GET /api/v1/resources/{id}/tables", editor, s.listTables)
+	s.route(mux, "POST /api/v1/resources/{id}/tables/rows", editor, s.readRows)
 	// v0.7 (L3-002 §10.4, §10.5).
 	s.route(mux, "POST /api/v1/resources/{id}/export", editor, s.exportData)
 	s.route(mux, "PUT /api/v1/resources/{id}/import", editor, s.importData)

@@ -1,13 +1,14 @@
 import type { EnclaveApi } from './client';
 import { mockMetrics, normalizeOperate, operateOutputs } from './mock-operate';
 import { BUILTIN_CATALOGUE, choose, joined, MAIN, mainMachine, parseTemplate, renderStack, waitingMachine } from './mock-machines';
-import { ID_PREFIX, MANAGED, ROLES, RULES, STEP_NAMES } from './generated';
+import { ID_PREFIX, MANAGED, ROLES, ROWS, RULES, STEP_NAMES, type ConnectionUse } from './generated';
 import {
   type BeforeDeploy,
   ApiError,
   type AppSpec,
   type BucketGrant,
   type BucketSpec,
+  type Connection,
   type S3Destination,
   type BackupSpec,
   type GitSource,
@@ -107,6 +108,13 @@ export interface MockOptions {
   joinAfterMs?: number;
 }
 
+interface MockTable {
+  schema: string;
+  name: string;
+  columns: [name: string, type: string][];
+  rows: (string | null)[][];
+}
+
 interface Stored {
   /** Its data was lost, and it may be made again without (L2-018 DAT-03). */
   startedEmpty?: boolean;
@@ -122,6 +130,8 @@ interface Stored {
   messages?: (ReceivedMessage & { invisibleUntil: number })[];
   /** A bucket's files by key (L2-013). */
   objects?: Map<string, ObjectInfo & { blob: Blob }>;
+  /** A database's tables: columns (a primary key ends in "!") and rows. */
+  tables?: MockTable[];
   /** A topic's message count and per-subscription counters (TOP-07). */
   published?: number;
   deliveries?: Record<string, number>;
@@ -1165,6 +1175,7 @@ export function createMockApi(options: MockOptions = {}): EnclaveApi {
     projects.set('shop', { name: 'shop', description: 'The online shop', createdAt: now(), resources: 0, ...FRESH });
     const db = insert('database', 'orders', { engine: 'postgres', version: '16' }, null);
     insert('secret', 'orders-password', {}, db.r.id, 'demo-password');
+    db.tables = demoTables();
     insert('cache', 'sessions', { engine: 'redis', version: '7', maxMemoryMiB: 256 }, null);
     insert('bucket', 'media', {}, null);
     insert('app', 'api', { image: 'ghcr.io/acme/api:1.4', port: 8080, publish: true, memoryMiB: 256, env: { LOG_LEVEL: 'info' }, secretEnv: { STRIPE_KEY: 'stripe-key' } }, null);
@@ -2305,6 +2316,74 @@ export function createMockApi(options: MockOptions = {}): EnclaveApi {
       return wait(toRun(run));
     },
 
+    // A few kinds are enough for the console; the rule itself is pkg/api Connections.
+    listConnections: (project) => {
+      const g = guard();
+      if (g) return g;
+      const out = new Map<string, Connection>();
+      for (const { r } of store.values()) {
+        if ((project && r.project !== project) || !roleIn(session(), r.project)) continue;
+        const add = (provider: string, title: string, use: ConnectionUse, target: string, credentialsSecret: string) => {
+          const key = [provider, use, target, credentialsSecret, r.project].join(' ');
+          const c = out.get(key) ?? { provider, title, use, target, credentialsSecret, project: r.project, resources: [] };
+          c.resources.push({ id: r.id, kind: r.kind, name: r.name, phase: r.status.phase });
+          out.set(key, c);
+        };
+        const b = r.kind === 'bucket' ? (r.spec as BucketSpec).external : undefined;
+        if (b) add('aws', 'AWS', 'files', b.bucket, b.credentialsSecret);
+        if (r.kind === 'zone') {
+          const z = r.spec as ZoneSpec;
+          if (z.provider === 'route53') add('aws', 'AWS', 'dns', z.zone, z.credentialsSecret);
+          else add('cloudflare', 'Cloudflare', 'dns', z.zone, z.credentialsSecret);
+        }
+        if (r.kind === 'app' && (r.spec as AppSpec).imageCredentialsSecret) add('github', 'GitHub', 'images', 'ghcr.io', (r.spec as AppSpec).imageCredentialsSecret ?? '');
+        if (r.kind === 'channel' && (r.spec as ChannelSpec).webhook) {
+          const { url, secret } = (r.spec as ChannelSpec).webhook ?? { url: '' };
+          add(new URL(url).hostname, new URL(url).hostname, 'alerts', new URL(url).hostname, secret ?? '');
+        }
+      }
+      return wait([...out.values()].sort((x, y) => x.title.localeCompare(y.title)));
+    },
+    listTables: (id) => {
+      const s = tablesOf(id);
+      if (s instanceof Promise) return s;
+      return wait({ items: (s.tables ?? []).map((t) => ({ schema: t.schema, name: t.name, type: 'table' as const, rows: t.rows.length, sizeBytes: 16_384 })) });
+    },
+    readRows: (id, q) => {
+      const s = tablesOf(id);
+      if (s instanceof Promise) return s;
+      const refused = (message: string) => fail(err('VALIDATION_FAILED', message, 422));
+      const schema = q.schema ?? 'public';
+      const t = s.tables?.find((x) => x.schema === schema && x.name === q.table);
+      if (!t) return refused(`There is no table ${schema}.${q.table} with columns.`);
+      const columns = t.columns.map(([n, type]) => {
+        const name = n.replace('!', '');
+        return { name, type, primaryKey: n.endsWith('!'), hidden: /password|token|secret/.test(name) && !q.show?.includes(name) };
+      });
+      const at = (name: string) => columns.findIndex((c) => c.name === name && !c.hidden);
+      let rows = [...t.rows];
+      const f = q.filter;
+      if (f) {
+        const c = at(f.column);
+        if (c < 0) return refused(`The column ${f.column} is hidden or isn't there.`);
+        rows = rows.filter((r) => {
+          const v = r[c] ?? null;
+          if (f.op === 'empty') return v === null;
+          if (f.op === 'not-empty') return v !== null;
+          return v !== null && (f.op === 'equals' ? v === f.value : v.toLowerCase().includes((f.value ?? '').toLowerCase()));
+        });
+      }
+      if (q.sort) {
+        const c = at(q.sort);
+        if (c < 0) return refused(`The column ${q.sort} is hidden or isn't there.`);
+        rows.sort((a, b) => (a[c] ?? '\uffff').localeCompare(b[c] ?? '\uffff', undefined, { numeric: true }) * (q.descending ? -1 : 1));
+      }
+      const from = q.offset ?? 0;
+      const limit = q.limit ?? ROWS.default;
+      return wait({ schema, table: q.table, columns, cut: [], more: rows.length > from + limit,
+        rows: rows.slice(from, from + limit).map((r) => r.map((v, i) => (v !== null && columns[i]?.hidden ? '' : v))) });
+    },
+
     listObjects: (id, prefix, cursor) => {
       const s = bucketOf(id);
       if (s instanceof Promise) return s;
@@ -2509,6 +2588,13 @@ export function createMockApi(options: MockOptions = {}): EnclaveApi {
   };
 
   /** A ready resource of one of kinds, for a data endpoint; or the refusal to return. */
+  const tablesOf = (id: string): Stored | Promise<never> => {
+    const s = store.get(id);
+    if (!signedIn || !s) return fail(err('NOT_FOUND', "That resource doesn't exist.", 404));
+    if (s.r.kind !== 'database' || ((s.r.spec as DatabaseSpec).engine ?? 'postgres') !== 'postgres') return fail(err('ACTION_NOT_SUPPORTED', 'Only the tables of a PostgreSQL database can be shown.', 409));
+    if (s.r.status.phase !== 'ready') return fail(err('ACTION_NOT_SUPPORTED', 'Wait until the database is ready.', 409));
+    return s;
+  };
   function bucketOf(id: string): Stored | Promise<never> {
     const blocked = guard();
     if (blocked) return blocked;
@@ -2554,6 +2640,9 @@ export function createMockApi(options: MockOptions = {}): EnclaveApi {
   api.revealSecret = (id) => gated(id) ?? reveal(id);
   // A bucket's files need an editor, as message bodies do (L3-002 §14.1).
   const objects = { list: api.listObjects, upload: api.uploadObject, remove: api.deleteObject };
+  const tables = { list: api.listTables, rows: api.readRows };
+  api.listTables = (id) => gated(id) ?? tables.list(id);
+  api.readRows = (id, q) => gated(id) ?? tables.rows(id, q);
   api.listObjects = (id, prefix, cursor) => gated(id) ?? objects.list(id, prefix, cursor);
   api.uploadObject = (id, key, file, tags) => gated(id) ?? objects.upload(id, key, file, tags);
   api.deleteObject = (id, key) => gated(id) ?? objects.remove(id, key);
@@ -2561,6 +2650,15 @@ export function createMockApi(options: MockOptions = {}): EnclaveApi {
   api.listResources = (kind, project) => list(kind, project).then((rs) => rs.filter((r) => roleIn(session(), r.project) !== null));
 
   return api;
+}
+
+/** What the demo's database holds. */
+function demoTables(): MockTable[] {
+  return [
+    { schema: 'billing', name: 'invoices', columns: [['id!', 'integer'], ['total', 'numeric(10,2)']], rows: [['1', '12.50']] },
+    { schema: 'public', name: 'customers', columns: [['id!', 'integer'], ['email', 'text'], ['password_hash', 'text'], ['note', 'text']],
+      rows: Array.from({ length: 60 }, (_, i) => [String(i + 1), `customer${i + 1}@example.com`, i === 1 ? null : `hash-${i + 1}`, i === 2 ? 'VIP' : null]) },
+  ];
 }
 
 /** Attributes as the API shows them: without the mock's own bookkeeping. */

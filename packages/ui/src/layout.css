@@ -54,6 +54,8 @@
 .es-user { display: flex; align-items: center; gap: var(--es-s-2); padding: var(--es-s-1); }
 .es-sidebar .es-text { color: inherit; }
 .es-sidebar .es-tone-subtle, .es-sidebar .es-tone-muted { color: var(--es-side-dim); }
+/* The sidebar is dark in the light theme too, so states there have colours of their own. */
+.es-sidebar .es-status-ok { color: var(--es-side-ok); } .es-sidebar .es-status-bad { color: var(--es-side-bad); }
 .es-sidebar .es-icon-btn-ghost { color: var(--es-on-side); }
 .es-sidebar .es-icon-btn-ghost:hover:not(:disabled) { background: var(--es-side-hover); }
 .es-sidebar select.es-input { min-height: 40px; background-color: var(--es-side-hover); border-color: var(--es-side-rim); color: var(--es-on-side); }
@@ -77,6 +79,10 @@
 .es-machine-link:hover { background: var(--es-side-active); color: inherit; }
 .es-shell[data-rail='true'] .es-machine, .es-shell[data-rail='true'] .es-meter { display: none; }
 .es-shell[data-rail='true'] .es-user { flex-direction: column; }
+
+/* Jumps past the sidebar; shows only while it has the keyboard's focus. */
+.es-skip { position: fixed; z-index: 60; left: var(--es-s-4); top: var(--es-s-3); transform: translateY(-200%); }
+.es-skip:focus { transform: none; }
 
 /* ── Main column ────────────────────────────────────── */
 .es-main {
@@ -137,6 +143,7 @@
 .es-empty-icon svg { width: 24px; height: 24px; }
 .es-empty-full { min-height: 60vh; }
 
+.es-page:focus { outline: none; }
 .es-page { display: flex; flex-direction: column; gap: var(--es-s-5); padding: var(--es-s-2) 0 0; min-width: 0; }
 /* A page's blocks fade up as it opens, one after another (CON-68); off under reduced motion. */
 .es-page > * { animation: es-rise var(--es-slow) var(--es-ease) both; }
@@ -149,13 +156,20 @@
 .es-rows { display: flex; flex-direction: column; }
 .es-row { display: flex; align-items: center; gap: var(--es-s-3); padding: var(--es-s-3) 0; border-bottom: 1px solid var(--es-hair); min-width: 0; flex-wrap: wrap; }
 .es-row:last-child { border-bottom: 0; }
-.es-table-wrap { overflow-x: auto; }
+/* Positioned, so text for screen readers inside a cell scrolls with it and doesn't widen the page. */
+.es-table-wrap { position: relative; overflow-x: auto; }
+.es-table-wrap:focus-visible { outline: none; box-shadow: var(--es-focus); }
 .es-page > .es-stack > .es-table-wrap, .es-page > .es-table-wrap, .es-stack > .es-table-wrap { background: var(--es-surface); border-radius: var(--es-r-lg); box-shadow: inset 0 0 0 1px var(--es-hair), var(--es-shadow-card); padding: var(--es-s-3) var(--es-s-2) var(--es-s-1); }
 .es-table { width: 100%; border-collapse: collapse; font-size: var(--es-text-base); }
 .es-table th { text-align: left; font-size: var(--es-text-xs); font-weight: var(--es-weight-semibold); color: var(--es-subtle); padding: 0 var(--es-s-3) var(--es-s-3); white-space: nowrap; }
 .es-table td { padding: var(--es-s-3); border-top: 1px solid var(--es-hair); vertical-align: middle; transition: background var(--es-fast) var(--es-ease); }
 .es-table tbody tr:hover td { background: var(--es-surface-2); }
-.es-table td:last-child:not([colspan]) { text-align: right; }
+.es-table :is(th, td):last-child:not([colspan]) { text-align: right; }
+/* A table of values only: no actions at the end, and heads that sort line up with their column. */
+.es-table-values :is(th, td):last-child:not([colspan]) { text-align: left; }
+.es-table-values th { padding-top: var(--es-s-3); vertical-align: middle; }
+.es-table-values :is(th, td) > .es-btn:first-child, .es-table-values th > .es-inline > .es-btn:first-child { margin-left: calc(-1 * var(--es-s-3)); }
+.es-card-flush .es-table-values :is(th, td):first-child { padding-left: var(--es-s-5); }
 .es-form { display: flex; flex-direction: column; gap: var(--es-s-5); }
 .es-form-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: var(--es-s-4); align-items: start; }
 .es-fieldset { border: 0; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--es-s-2); min-width: 0; }
@@ -202,6 +216,15 @@
 @media (min-width: 961px) {
   .es-shell-scrim { display: none; }
   .es-back { display: none; }
+}
+
+@media (max-width: 640px) {
+  /* A phone shows only where you are; the page's back link and the menu are the way out. */
+  .es-breadcrumb li:not([aria-current='page']) { display: none; }
+  .es-breadcrumb li { overflow: hidden; text-overflow: ellipsis; }
+  .es-breadcrumb ol { flex-wrap: nowrap; white-space: nowrap; }
+  .es-topbar > .es-inline { min-width: 0; }
+  .es-empty > .es-inline { justify-content: center; }
 }
 
 /* The sidebar's project menu: a button, and a dark list that opens under it. */
