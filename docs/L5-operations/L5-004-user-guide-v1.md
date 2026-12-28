@@ -6,7 +6,7 @@
 | Document ID | L5-004-user-guide-v1 |
 | Layer | L5 — Operations |
 | Status | Draft |
-| Version | v14 |
+| Version | v15 |
 | Created | 2026-10-23 |
 | Last Updated | 2026-12-28 |
 | Owner | Soupler |
@@ -531,12 +531,12 @@ Create a token with the `editor` role (`enclave token create --name ci --role ed
 If you installed `enclave` without building (§1a), get the OpenTofu plug-in from the same release until it is published on the OpenTofu registry. Pick the zip for your computer from the release page (`terraform-provider-enclave_X.Y.Z_<os>_<arch>.zip`) and put it where OpenTofu looks for plug-ins on this computer:
 
 ```bash
-V=0.11.0; OS=darwin; ARCH=arm64      # your release, and linux / amd64 as they apply
+V=0.12.0; OS=darwin; ARCH=arm64      # your release, and linux / amd64 as they apply
 D=~/.terraform.d/plugins/registry.opentofu.org/enclavestack/enclave/$V/${OS}_$ARCH
 mkdir -p $D && unzip -o terraform-provider-enclave_${V}_${OS}_$ARCH.zip -d $D
 ```
 
-Then, in your files, ask for that version (`source = "enclavestack/enclave"`, `version = "0.11.0"`) and run `tofu init`. OpenTofu takes the plug-in from that folder instead of the registry.
+Then, in your files, ask for that version (`source = "enclavestack/enclave"`, `version = "0.12.0"`) and run `tofu init`. OpenTofu takes the plug-in from that folder instead of the registry.
 
 ## 9 · Connecting your own code to what you created
 
@@ -1802,3 +1802,4 @@ It lists what is set up; it doesn't call the providers. What an app reaches by i
 | v12 | 2026-12-26 | Soupler | §19 keep apps apart and data safe; §11 removing volumes; §14 CPU limit and permissions (`L2-018`) |
 | v13 | 2026-12-26 | Soupler | §8.9: the OpenTofu plug-in example names release 0.11.0 |
 | v14 | 2026-12-28 | Soupler | §20 what runs, a database's tables, and outside providers (`L2-019`) |
+| v15 | 2026-12-28 | Soupler | §8.9: the OpenTofu plug-in example names release 0.12.0 |

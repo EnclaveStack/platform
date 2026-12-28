@@ -4,6 +4,12 @@ All notable changes to `platform` are recorded here. Every change — code, docs
 
 ## [Unreleased]
 
+## [0.12.0] — 2026-12-28
+
+See what you have (`L2-019`): a page of every running service by category, the tables and rows of a PostgreSQL database without a database program, and one page of the outside providers you use. Each is in the console, the CLI and OpenTofu. The console says why something is off, and works better on phones and with a keyboard. Install with `brew install enclavestack/tap/enclave` or `curl -fsSL https://enclavestack.soupler.com/install.sh | sh`, or run `ghcr.io/enclavestack/enclave:0.12.0`.
+
+**Upgrading from 0.11.0:** stop the server, install, start it. The database's format is the same, and nothing about how your resources run changes. Upgrade your other machines and relays too: until then they keep what they run, but take no new resources, and a database there can't show its tables.
+
 ### Added
 - **Running services (2026-12-28, `L2-019` SVC-*).** The overview's **Running** number opens a page with every service by category and its state. CON-99; `enclave ls --services` and `--running` (CLI-82).
 - **Look into a PostgreSQL database (2026-12-28, `L2-019` TBL-*, ADR-072).** A **Tables** tab with a table's rows: paging, sorting, one filter. It only reads, enforced by PostgreSQL. Columns that hold secrets by their name stay hidden until an editor shows them, and the audit log has who opened what. CON-100; `enclave db tables` and `enclave db rows` (CLI-83); the data source `enclave_database_tables`, names only (TF-67). API: `GET /resources/{id}/tables`, `POST /resources/{id}/tables/rows`. Other machines need the same version for it.
