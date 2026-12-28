@@ -38,6 +38,12 @@ func TypeScript() string {
 		phases[i] = string(p)
 	}
 	w("export const PHASES = %s as const;\nexport type Phase = (typeof PHASES)[number];\n\n", q(phases))
+	w("export const SERVICE_KINDS = %s as const satisfies readonly Kind[];\n", q(api.ServiceKinds))
+	w("export const ON_DEMAND_KINDS = %s as const satisfies readonly Kind[];\n", q(api.OnDemandKinds))
+	w("export const SERVICE_STATES = %s as const;\nexport type ServiceState = (typeof SERVICE_STATES)[number];\n", q(api.ServiceStates))
+	w("export const CONNECTION_USES = %s as const;\nexport type ConnectionUse = (typeof CONNECTION_USES)[number];\n", q(api.ConnectionUses))
+	w("export const FILTER_OPS = %s as const;\nexport type FilterOp = (typeof FILTER_OPS)[number];\n", q(api.FilterOps))
+	w("export const ROWS = { default: %d, max: %d, valueMax: %d } as const;\n\n", api.RowsDefault, api.RowsMax, api.RowValueMax)
 	w("export const STEP_STATES = %s as const;\nexport type StepState = (typeof STEP_STATES)[number];\n\n",
 		q([]string{string(api.StepPending), string(api.StepActive), string(api.StepDone), string(api.StepFailed)}))
 

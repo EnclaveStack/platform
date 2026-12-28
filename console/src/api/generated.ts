@@ -7,6 +7,16 @@ export type Kind = (typeof KINDS)[number];
 export const PHASES = ["pending","provisioning","ready","updating","deleting","failed","stopped"] as const;
 export type Phase = (typeof PHASES)[number];
 
+export const SERVICE_KINDS = ["app","database","cache","search","email","cdn","loadbalancer","vm"] as const satisfies readonly Kind[];
+export const ON_DEMAND_KINDS = ["job","function","backup","transcoder"] as const satisfies readonly Kind[];
+export const SERVICE_STATES = ["running","stopped","changing","failed"] as const;
+export type ServiceState = (typeof SERVICE_STATES)[number];
+export const CONNECTION_USES = ["files","backups","dns","public-access","email","secrets","alerts","logs","images","code","app-service"] as const;
+export type ConnectionUse = (typeof CONNECTION_USES)[number];
+export const FILTER_OPS = ["equals","contains","empty","not-empty"] as const;
+export type FilterOp = (typeof FILTER_OPS)[number];
+export const ROWS = { default: 50, max: 100, valueMax: 500 } as const;
+
 export const STEP_STATES = ["pending","active","done","failed"] as const;
 export type StepState = (typeof STEP_STATES)[number];
 

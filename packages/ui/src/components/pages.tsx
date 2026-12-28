@@ -44,10 +44,11 @@ function CountUp({ value }: { value: number }) {
 /**
  * One headline number: a label, the value and a note. A number counts up; anything else shows as given.
  * `tone="bad"` marks a number that needs attention; it never stands alone, the label says what it is.
+ * `linked` makes the whole tile open the link in its note.
  */
-export function StatTile({ label, value, note, icon, tone = 'plain' }: { label: string; value: number | ReactNode; note?: ReactNode; icon?: ReactNode; tone?: 'plain' | 'bad' | 'ok' }) {
+export function StatTile({ label, value, note, icon, tone = 'plain', linked }: { label: string; value: number | ReactNode; note?: ReactNode; icon?: ReactNode; tone?: 'plain' | 'bad' | 'ok'; linked?: boolean }) {
   return (
-    <div className={cx('es-stat', tone !== 'plain' && `es-stat-${tone}`)} role="group" aria-label={label}>
+    <div className={cx('es-stat', linked && 'es-stat-linked', tone !== 'plain' && `es-stat-${tone}`)} role="group" aria-label={label}>
       <span className="es-stat-label">
         {icon && <span className="es-stat-icon" aria-hidden="true">{icon}</span>}
         {label}

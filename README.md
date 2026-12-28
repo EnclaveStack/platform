@@ -147,6 +147,8 @@ enclave db list                      # list your databases
 enclave db get orders                # show one
 enclave db delete orders             # delete it (the data is lost)
 enclave ls                           # everything you have, of every kind
+enclave ls --running                 # only the services that run now
+enclave db rows orders users         # look at a PostgreSQL table; it only reads
 enclave app create --help            # every option of a command
 enclave --help                       # every kind of thing you can make: apps, databases, caches, buckets, secrets, domains, queues, VMs…
 ```

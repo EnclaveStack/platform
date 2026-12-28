@@ -354,6 +354,26 @@ func TestSignAgentRefusesBadRequests(t *testing.T) {
 	}
 }
 
+func TestTablesCross(t *testing.T) {
+	p, ctx := newPair(t, "mch_one"), context.Background()
+	db := &domain.Resource{ID: domain.NewResourceID(api.KindDatabase), Project: api.DefaultProject, Kind: api.KindDatabase, Name: "orders", Generation: 1}
+	in := engine.EnsureInput{Resource: db, Spec: api.DatabaseSpec{Engine: "postgres", Version: "16"}, Password: "pw"}
+	if _, err := p.remote.Ensure(ctx, in, &rec{}); err != nil {
+		t.Fatal(err)
+	}
+	p.drv.SetTables(db.ID, fake.Table{Schema: "public", Name: "users", Columns: []api.TableColumn{{Name: "id"}, {Name: "note"}}, Rows: [][]string{{"1", ""}, {"2", "x"}}})
+	if l, err := p.remote.Tables(ctx, in); err != nil || len(l) != 1 || l[0].Name != "users" {
+		t.Errorf("tables: %+v %v", l, err)
+	}
+	page, err := p.remote.Rows(ctx, in, api.RowQuery{Schema: "public", Table: "users", Limit: 1, Filter: &api.RowFilter{Column: "note", Op: api.FilterEmpty}})
+	if err != nil || len(page.Rows) != 1 || *page.Rows[0][0] != "1" || page.Rows[0][1] != nil {
+		t.Errorf("rows: %+v %v", page, err)
+	}
+	if _, err := p.remote.Rows(ctx, in, api.RowQuery{Schema: "public", Table: "nope", Limit: 1}); !engine.IsPermanent(err) {
+		t.Errorf("a table that isn't there: %v", err)
+	}
+}
+
 func TestCopiesCrossWithTheirParts(t *testing.T) {
 	p, ctx := newPair(t, "mch_one"), context.Background()
 	db := &domain.Resource{ID: domain.NewResourceID(api.KindDatabase), Project: api.DefaultProject, Kind: api.KindDatabase, Name: "orders", Generation: 1}

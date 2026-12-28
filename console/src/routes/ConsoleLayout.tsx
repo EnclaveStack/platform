@@ -13,7 +13,7 @@ import { adminProjects, isMachineAdmin } from '../lib/roles';
 import { groupOfPath, inSentence, isNavPage, NAV_GROUPS, NAV_PAGES, SECTIONS, sectionBySlug } from '../lib/sections';
 import { useNavPrefs } from '../lib/nav-prefs';
 import { findItems } from '../lib/find';
-import { ShellProvider } from '../lib/shell';
+import { ShellProvider, type PageTitle } from '../lib/shell';
 import { useTheme } from '../lib/theme';
 import { useLoad } from '../lib/useLoad';
 import { usePolling } from '../lib/usePolling';
@@ -40,7 +40,7 @@ function ConsoleShell() {
   const navigate = useNavigate();
   const { project, setProject, projectsVersion } = useProject();
   const [menuOpen, setMenuOpen] = useState(false);
-  const [pageTitle, setPageTitle] = useState<string | null>(null);
+  const [pageTitle, setPageTitle] = useState<PageTitle | null>(null);
   const [finding, setFinding] = useState(false);
   const [findQuery, setFindQuery] = useState('');
   // ⌘K / Ctrl+K opens Find from anywhere (CON-62).
@@ -90,7 +90,7 @@ function ConsoleShell() {
   const projectNames = [...(projects.data ?? []).map((p) => p.name), ...(project && !projects.data?.some((p) => p.name === project) ? [project] : [])];
   const m = machine.data;
   const current = SECTIONS.find((s) => location.pathname.startsWith(`/${s.slug}`));
-  const SETTINGS: Record<string, string> = { '/catalogue': 'Catalogue', '/settings/tokens': 'API tokens', '/settings/people': 'People', '/settings/projects': 'Projects', '/settings/audit': 'Audit log', '/settings/account': 'Your account' };
+  const SETTINGS: Record<string, string> = { '/catalogue': 'Catalogue', '/running': 'Running services', '/connections': 'Connections', '/settings/tokens': 'API tokens', '/settings/people': 'People', '/settings/projects': 'Projects', '/settings/audit': 'Audit log', '/settings/account': 'Your account' };
   const close = () => setMenuOpen(false);
   const ThemeIcon = THEME_ICON[theme];
   const openGroup = groupOfPath(location.pathname);
@@ -111,10 +111,12 @@ function ConsoleShell() {
   const section = sectionBySlug(first);
   if (section) {
     const listTo = `/${section.slug}${projectSearch}`;
+    // A resource opened from a link can be in another project than the chosen one: say its own.
+    const elsewhere = project && pageTitle?.project !== project ? pageTitle?.project : undefined;
     crumbs.push(<Link key="m" to={machineTo} className={crumbLinkClass}>{machineName}</Link>);
-    crumbs.push(second ? <Link key="p" to={listTo} className={crumbLinkClass}>{project || 'All projects'}</Link> : <span key="p">{project || 'All projects'}</span>);
+    crumbs.push(second ? <Link key="p" to={elsewhere ? `/${section.slug}?project=${encodeURIComponent(elsewhere)}` : listTo} className={crumbLinkClass}>{elsewhere || project || 'All projects'}</Link> : <span key="p">{project || 'All projects'}</span>);
     crumbs.push(second ? <Link key="s" to={listTo} className={crumbLinkClass}>{section.label}</Link> : <span key="s">{section.label}</span>);
-    if (second) crumbs.push(<span key="r">{pageTitle ?? '…'}</span>);
+    if (second) crumbs.push(<span key="r">{pageTitle?.title ?? '…'}</span>);
   } else if (first === 'guide' && sectionBySlug(second)) {
     const s = sectionBySlug(second);
     crumbs.push(<Link key="m" to={machineTo} className={crumbLinkClass}>{machineName}</Link>);
@@ -123,11 +125,17 @@ function ConsoleShell() {
   } else if (first === 'machines') {
     crumbs.push(<Link key="m" to={machineTo} className={crumbLinkClass}>{machineName}</Link>);
     crumbs.push(second ? <Link key="s" to="/machines" className={crumbLinkClass}>Machines</Link> : <span key="s">Machines</span>);
-    if (second) crumbs.push(<span key="r">{pageTitle ?? decodeURIComponent(second)}</span>);
+    if (second) crumbs.push(<span key="r">{pageTitle?.title ?? decodeURIComponent(second)}</span>);
   } else {
     crumbs.push(<Link key="m" to={machineTo} className={crumbLinkClass}>{machineName}</Link>);
     if (SETTINGS[location.pathname]) crumbs.push(<span key="s">{SETTINGS[location.pathname]}</span>);
   }
+
+  // The browser tab names the page, so tabs and history can be told apart (CON-104).
+  const here = pageTitle?.title ?? (location.pathname === '/' ? 'Overview' : first === 'guide' ? `${sectionBySlug(second)?.label ?? ''} guide` : section?.label ?? (first === 'machines' ? 'Machines' : SETTINGS[location.pathname]));
+  useEffect(() => {
+    document.title = here ? `${here} · EnclaveStack` : 'EnclaveStack Console';
+  }, [here]);
 
   const sidebar = (
     <Sidebar label="Console navigation" open={menuOpen}>
@@ -152,7 +160,8 @@ function ConsoleShell() {
           {g.items.map((item) => {
             if (isNavPage(item)) {
               const page = NAV_PAGES[item];
-              return navLink(page.to, item === 'catalogue' ? <Icons.Store /> : <Icons.Server />, page.label);
+              const icon = { catalogue: <Icons.Store />, machines: <Icons.Server />, connections: <Icons.ArrowRightLeft /> }[item];
+              return navLink(item === 'connections' ? { pathname: page.to, search: projectSearch } : page.to, icon, page.label);
             }
             const s = sectionBySlug(item);
             return s ? navLink({ pathname: `/${s.slug}`, search: projectSearch }, <SectionIcon kind={s.kind} />, s.label, counts.data?.[s.slug] ?? 0) : null;

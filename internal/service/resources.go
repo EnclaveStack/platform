@@ -62,6 +62,7 @@ type Resources struct {
 	MachineOnline func(machineID string) bool
 	// Copier reads a resource's data for a copy; CopiesDir is where data waits that is copied into one (ADR-066).
 	Copier    Copier
+	Tables    TableReader
 	CopiesDir string
 }
 

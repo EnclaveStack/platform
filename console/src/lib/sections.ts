@@ -47,6 +47,7 @@ export type SectionSlug = Section['slug'];
 export const NAV_PAGES = {
   catalogue: { to: '/catalogue', label: 'Catalogue' },
   machines: { to: '/machines', label: 'Machines' },
+  connections: { to: '/connections', label: 'Connections' },
 } as const;
 
 export type NavPage = keyof typeof NAV_PAGES;
@@ -62,7 +63,7 @@ export const NAV_GROUPS: readonly { id: string; heading: string; items: readonly
   { id: 'messaging', heading: 'Messaging and media', items: ['queues', 'topics', 'email', 'transcoders'] },
   { id: 'security', heading: 'Security', items: ['secrets', 'secret-stores'] },
   { id: 'install', heading: 'Install', items: ['catalogue', 'stacks'] },
-  { id: 'operate', heading: 'Operate', items: ['machines', 'monitoring', 'alerts', 'channels', 'log-exports'] },
+  { id: 'operate', heading: 'Operate', items: ['machines', 'connections', 'monitoring', 'alerts', 'channels', 'log-exports'] },
 ];
 
 export function isNavPage(item: string): item is NavPage {

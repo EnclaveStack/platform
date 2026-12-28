@@ -54,7 +54,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .es-gap-4 { gap: var(--es-s-4); } .es-gap-5 { gap: var(--es-s-5); } .es-gap-6 { gap: var(--es-s-6); } .es-gap-8 { gap: var(--es-s-8); }
 .es-align-start { align-items: flex-start; } .es-align-center { align-items: center; } .es-align-end { align-items: flex-end; } .es-align-baseline { align-items: baseline; } .es-align-stretch { align-items: stretch; }
 .es-justify-start { justify-content: flex-start; } .es-justify-between { justify-content: space-between; } .es-justify-center { justify-content: center; } .es-justify-end { justify-content: flex-end; }
-.es-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(var(--es-grid-min, 240px), 1fr)); }
+.es-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, var(--es-grid-min, 240px)), 1fr)); }
 .es-grid-min-sm { --es-grid-min: 160px; } .es-grid-min-md { --es-grid-min: 240px; } .es-grid-min-lg { --es-grid-min: 300px; }
 
 /* ── Buttons ────────────────────────────────────────── */
@@ -226,6 +226,9 @@ select.es-input { appearance: auto; }
 .es-stage-failed { background: var(--es-bad-bg); color: var(--es-bad-ink); }
 .es-stage-failed .es-stage-num { background: var(--es-bad); border-color: var(--es-bad); color: var(--es-on-accent); }
 .es-stage-label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+@media (max-width: 640px) {
+  .es-stages:not(.es-steps-1, .es-steps-2) { grid-template-columns: repeat(2, minmax(0, 1fr)); border-radius: var(--es-r-lg); }
+}
 
 /* ── Progress, skeleton ─────────────────────────────── */
 .es-progress { display: block; width: 100%; height: 6px; border: 0; border-radius: var(--es-r-pill); background: var(--es-surface-2); overflow: hidden; appearance: none; color: var(--es-accent); }
@@ -285,7 +288,7 @@ select.es-input { appearance: auto; }
 }
 
 /* ── Charts (L2.5-002 §14) ─────────────────────────── */
-.es-chart { margin: 0; display: flex; flex-direction: column; gap: var(--es-s-2); min-width: 0; }
+.es-chart { position: relative; overflow-x: clip; margin: 0; display: flex; flex-direction: column; gap: var(--es-s-2); min-width: 0; }
 .es-chart-empty { min-height: 120px; align-items: center; justify-content: center; border: 1px dashed var(--es-hair-strong); border-radius: var(--es-r-sm); }
 .es-chart-svg { width: 100%; height: auto; display: block; overflow: visible; touch-action: none; }
 .es-chart-grid { stroke: var(--es-hair); stroke-width: 1; }

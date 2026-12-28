@@ -2,6 +2,8 @@
 // page shows the explanation under each label, and the user guide's reference (L5-004 §14) repeats it;
 // a test checks the guide against this table.
 
+import type { Kind } from '../api/generated';
+
 /** Output keys → their labels. */
 export const OUTPUT_LABELS: Record<string, string> = {
   bucketCredentialsSecret: 'Bucket keys', machine: 'Machine', host: 'Host', port: 'Port', internalHost: 'Internal host', internalPort: 'Internal port', database: 'Database', username: 'Username',
@@ -254,6 +256,16 @@ export const DETAIL_HELP: Record<string, string> = {
 
 /** Adds each label's explanation to detail items that don't carry their own. */
 export const withHelp = <T extends { label: string; hint?: string }>(items: T[]): T[] => items.map((it) => ({ hint: DETAIL_HELP[it.label], ...it }));
+
+/** What a label means on one kind's page, where that isn't what it means elsewhere. */
+const KIND_HELP: Partial<Record<Kind, Record<string, string>>> = {
+  backup: { Source: 'What it copies.' },
+  zone: { 'Credentials secret': 'The secret holding the keys for the DNS provider.' },
+  tunnel: { 'Credentials secret': 'The secret holding the token or key for the tunnel.' },
+  channel: { 'Sends to': 'Where it sends messages. Only the host shows: the rest of the address can hold a key.' },
+};
+
+export const helpFor = (kind: Kind, label: string): string | undefined => KIND_HELP[kind]?.[label] ?? DETAIL_HELP[label];
 
 /** Labels whose value is a name or address worth copying (DET-03). */
 const COPYABLE = /host|endpoint|url|address|secret|keys|username|database|bucket|image|commit|name servers|port|private ip|dns|key$|zone id|subject|stream|consumer|hostname/i;

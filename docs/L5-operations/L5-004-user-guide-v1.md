@@ -6,9 +6,9 @@
 | Document ID | L5-004-user-guide-v1 |
 | Layer | L5 — Operations |
 | Status | Draft |
-| Version | v13 |
+| Version | v14 |
 | Created | 2026-10-23 |
-| Last Updated | 2026-12-26 |
+| Last Updated | 2026-12-28 |
 | Owner | Soupler |
 | Reviewers | Soupler |
 | Copyright | © 2026 Soupler |
@@ -1744,6 +1744,46 @@ EnclaveStack doesn't start a database again empty as if nothing had happened. It
 - **Restore a backup** into a new database: `enclave backup restore nightly --run RUN_ID --new orders-2`, or the backup's page in the console.
 - **Go on without the data**: `enclave start-empty database orders`, or **Start empty** on its page. For a bucket, this covers every bucket on that machine.
 
+## 20 · See what runs, and look into a database
+
+### 20.1 What runs
+
+The overview's **Running** number counts your **services**: apps, databases, caches, search and email services, CDNs, load balancers and VMs. Secrets, networks and buckets are settings; they don't run and aren't counted. Click the number for **Running services**: each one by category, with its state. Jobs, functions, backups and transcoders are listed apart, because they only run when needed.
+
+```bash
+enclave ls --running            # services that run now
+enclave ls --services -A        # all services in every project, also stopped ones
+```
+
+### 20.2 A database's tables
+
+Open a PostgreSQL database in the console and choose **Tables**. Click a table for its rows. Click a column's name to sort by it, click again to turn the order round, and use the filter to find a row.
+
+```bash
+enclave db tables main                                          # names, kinds, sizes
+enclave db rows main users --sort created_at --desc             # the newest first
+enclave db rows main users --where email=ana@example.com
+enclave db rows main billing.invoices --contains note=refund --limit 100
+```
+
+- **It only reads.** PostgreSQL itself refuses any change, so you can't break anything by looking.
+- **Secrets stay hidden.** The values of columns with names like `password_hash` or `api_token` show as `••••`. **Show** in the column's heading (or `--show password_hash`) reveals them. A secret in a column with an ordinary name isn't recognised.
+- **It is recorded.** **Settings › Audit log** has who opened which table and showed which hidden column.
+- **Who can.** Editors and owners of the project. Viewers can't.
+- The number of rows is PostgreSQL's estimate. Long values are cut. A question that takes over 5 seconds is stopped: filter or sort by a column that has an index.
+- To change data, or to write your own SQL, connect a database program with the address on the database's **Overview** tab. MySQL, MongoDB and ClickHouse have no Tables tab yet.
+
+### 20.3 Which outside providers you use
+
+**Connections**, under Operate, lists every provider outside EnclaveStack that something of yours uses: files at AWS S3 or Cloudflare R2, DNS zones, mail relays, tunnels, secret stores, alert channels, private registries, Git hosts and the catalogue's connections. Each row says what it is for, what uses it and which secret has its keys. So before you change a key, you see what depends on it.
+
+```bash
+enclave connections             # of the current project
+enclave connections -A          # of every project you can see
+```
+
+It lists what is set up; it doesn't call the providers. What an app reaches by itself, through its environment, isn't listed unless you made it a catalogue connection.
+
 ## Version history
 
 | Version | Date | Author | Summary of changes |
@@ -1761,3 +1801,4 @@ EnclaveStack doesn't start a database again empty as if nothing had happened. It
 | v11 | 2026-12-26 | Soupler | §18.6 one variable per environment; §18.8 the first day and dumps of a stopped environment; §18.10 keep it running on your own computer |
 | v12 | 2026-12-26 | Soupler | §19 keep apps apart and data safe; §11 removing volumes; §14 CPU limit and permissions (`L2-018`) |
 | v13 | 2026-12-26 | Soupler | §8.9: the OpenTofu plug-in example names release 0.11.0 |
+| v14 | 2026-12-28 | Soupler | §20 what runs, a database's tables, and outside providers (`L2-019`) |

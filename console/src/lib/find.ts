@@ -12,6 +12,8 @@ function pages(roles: { peopleAdmin: boolean; machineAdmin: boolean }): FinderIt
     { id: '/', label: 'Overview', meta: 'Page' },
     ...sections.map((s) => ({ id: `/${s.slug}`, label: s.label, meta: 'Page' })),
     { id: NAV_PAGES.machines.to, label: NAV_PAGES.machines.label, meta: 'Page' },
+    { id: NAV_PAGES.connections.to, label: NAV_PAGES.connections.label, meta: 'Page' },
+    { id: '/running', label: 'Running services', meta: 'Page' },
     { id: NAV_PAGES.catalogue.to, label: NAV_PAGES.catalogue.label, meta: 'Page' },
     ...sections.map((s) => ({ id: `/guide/${s.slug}`, label: `${s.label} guide`, meta: 'Guide' })),
     { id: '/settings/account', label: 'Your account', meta: 'Settings' },

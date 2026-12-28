@@ -98,5 +98,5 @@ func (p *Provider) Resources(context.Context) []func() resource.Resource {
 
 // DataSources implements provider.Provider (TF-01).
 func (p *Provider) DataSources(context.Context) []func() datasource.DataSource {
-	return []func() datasource.DataSource{newMachineData, newSecretValueData, newCAData, newMetricsData, newMachinesData, newCatalogueData}
+	return []func() datasource.DataSource{newMachineData, newSecretValueData, newCAData, newMetricsData, newMachinesData, newCatalogueData, newDatabaseTablesData, newConnectionsData}
 }

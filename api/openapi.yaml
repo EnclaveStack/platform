@@ -339,6 +339,15 @@ paths:
       responses:
         '200': { description: OK, content: { application/json: { schema: { type: object, required: [items], properties: { items: { type: array, items: { $ref: '#/components/schemas/Event' } } } } } } }
         '404': { $ref: '#/components/responses/Error' }
+  /api/v1/connections:
+    get:
+      operationId: listConnections
+      tags: [data]
+      summary: The providers outside EnclaveStack that resources use (L3-002 §21.3); without project, in every project the person can see
+      parameters: [{ name: project, in: query, schema: { type: string } }]
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/ConnectionList' } } } }
+        '404': { $ref: '#/components/responses/Error' }
   /api/v1/catalogue:
     get:
       operationId: listCatalogue
@@ -625,6 +634,32 @@ paths:
         '403': { $ref: '#/components/responses/Error' }
         '409': { $ref: '#/components/responses/Error' }
         '422': { $ref: '#/components/responses/Error' }
+  /api/v1/resources/{id}/tables:
+    get:
+      operationId: listTables
+      tags: [data]
+      summary: A PostgreSQL database's tables and views (L2-019 TBL-01; session or write token)
+      parameters: [{ $ref: '#/components/parameters/ResourceID' }]
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/TableList' } } } }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
+  /api/v1/resources/{id}/tables/rows:
+    post:
+      operationId: readRows
+      tags: [data]
+      summary: One page of a table's rows; it only reads, and is a POST so a filter's text is in no address (TBL-02)
+      parameters: [{ $ref: '#/components/parameters/ResourceID' }, { $ref: '#/components/parameters/CSRF' }]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/RowQuery' } } } }
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/RowPage' } } } }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+        '503': { $ref: '#/components/responses/Error' }
   /api/v1/resources/{id}/export:
     post:
       operationId: exportData
@@ -1750,6 +1785,81 @@ components:
         contentType: { type: string }
         etag: { type: string, description: "The store's own mark of the contents, in listings" }
         tags: { type: object, additionalProperties: { type: string } }
+    ConnectionList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            type: object
+            required: [provider, title, use, target, project, credentialsSecret, resources]
+            properties:
+              provider: { type: string, description: 'like aws, or the host of a provider that is not known' }
+              title: { type: string }
+              use: { type: string, enum: [files, backups, dns, public-access, email, secrets, alerts, logs, images, code, app-service] }
+              target: { type: string, description: 'a bucket, zone, host or repository; never the path of a webhook' }
+              project: { type: string }
+              credentialsSecret: { type: string, description: the name of the secret with its keys }
+              resources:
+                type: array
+                items:
+                  type: object
+                  required: [id, kind, name, phase]
+                  properties: { id: { type: string }, kind: { type: string }, name: { type: string }, phase: { type: string } }
+    TableList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            type: object
+            required: [schema, name, type, rows, sizeBytes]
+            properties:
+              schema: { type: string }
+              name: { type: string }
+              type: { type: string, enum: [table, view, materialized view, foreign table] }
+              rows: { type: integer, nullable: true, description: an estimate }
+              sizeBytes: { type: integer }
+    RowQuery:
+      type: object
+      required: [table]
+      additionalProperties: false
+      properties:
+        schema: { type: string, default: public }
+        table: { type: string }
+        limit: { type: integer, minimum: 1, maximum: 100, default: 50 }
+        offset: { type: integer, minimum: 0, maximum: 1000000, default: 0 }
+        sort: { type: string, description: a column; default the primary key }
+        descending: { type: boolean, default: false }
+        filter:
+          type: object
+          required: [column, op]
+          properties:
+            column: { type: string }
+            op: { type: string, enum: [equals, contains, empty, not-empty] }
+            value: { type: string, maxLength: 1000 }
+        show: { type: array, items: { type: string }, description: hidden columns to send; it is recorded }
+    RowPage:
+      type: object
+      required: [schema, table, columns, rows, cut, more]
+      properties:
+        schema: { type: string }
+        table: { type: string }
+        columns:
+          type: array
+          items:
+            type: object
+            required: [name, type, primaryKey, hidden]
+            properties:
+              name: { type: string }
+              type: { type: string }
+              primaryKey: { type: boolean }
+              hidden: { type: boolean, description: its values stay in the database }
+        rows: { type: array, items: { type: array, items: { type: string, nullable: true } } }
+        cut: { type: array, items: { type: array, items: { type: integer }, minItems: 2, maxItems: 2 }, description: row and column of values that were cut }
+        more: { type: boolean }
     ObjectList:
       type: object
       required: [prefix, folders, items, nextCursor]

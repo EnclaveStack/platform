@@ -85,6 +85,7 @@ type Driver struct {
 	jobs            map[string]*fakeRun
 	jobStarts       map[string]int // survives a finished run, so a second start shows
 	data            map[string]string
+	tables          map[string][]Table
 	failRestores    map[string]int                   // see FailRestores
 	images          map[string]string                // built image tag → resource ID
 	jobImages       map[string]string                // run ID → the image it started with

@@ -1,6 +1,6 @@
 // Wire shapes of L3-002. Kinds, phases, error codes and rules come from generated.ts (from pkg/api) —
 // they are never re-declared here (ADR-002).
-import type { ErrorCode, FieldCode, Kind, MetricUnit, Phase, ROLES, RULES, StepState } from './generated';
+import type { ConnectionUse, ErrorCode, FieldCode, FilterOp, Kind, MetricUnit, Phase, ROLES, RULES, StepState } from './generated';
 
 export type { ErrorCode, FieldCode, Kind, MetricUnit, Phase, StepState } from './generated';
 
@@ -1185,6 +1185,60 @@ export interface ObjectInfo {
   modified: string;
   contentType: string;
   tags?: Record<string, string>;
+}
+/** One use of a provider outside EnclaveStack (L3-002 §21.3). */
+export interface Connection {
+  provider: string;
+  title: string;
+  use: ConnectionUse;
+  target: string;
+  project: string;
+  /** The name of the secret with its keys, or "". */
+  credentialsSecret: string;
+  resources: { id: string; kind: Kind; name: string; phase: Phase }[];
+}
+
+/** A table or view of a PostgreSQL database (L3-002 §21.2); rows is an estimate. */
+export interface TableInfo {
+  schema: string;
+  name: string;
+  type: 'table' | 'view' | 'materialized view' | 'foreign table';
+  rows: number | null;
+  sizeBytes: number;
+}
+export interface TableList {
+  items: TableInfo[];
+}
+export interface RowFilter {
+  column: string;
+  op: FilterOp;
+  value?: string;
+}
+export interface RowQuery {
+  schema?: string;
+  table: string;
+  limit?: number;
+  offset?: number;
+  sort?: string;
+  descending?: boolean;
+  filter?: RowFilter;
+  /** Hidden columns to send; it is recorded. */
+  show?: string[];
+}
+export interface TableColumn {
+  name: string;
+  type: string;
+  primaryKey: boolean;
+  hidden: boolean;
+}
+export interface RowPage {
+  schema: string;
+  table: string;
+  columns: TableColumn[];
+  rows: (string | null)[][];
+  /** Row and column of values that were cut. */
+  cut: [number, number][];
+  more: boolean;
 }
 /** One folder of a bucket, one page at a time. */
 export interface ObjectList {
