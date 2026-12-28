@@ -37,7 +37,7 @@ test('first-run setup with the printed code', async () => {
   await page.getByRole('button', { name: 'Create admin and open console' }).click();
   // Setup lands on the overview (CON-65): nothing yet, so nothing needs attention.
   await expect(page.getByRole('group', { name: 'Overview' })).toBeVisible();
-  await expect(page.getByText('Everything is running.')).toBeVisible();
+  await expect(page.getByText('No services yet.', { exact: true })).toBeVisible();
   await sidebar().getByRole('link', { name: /^Apps/ }).click();
   await expect(page.getByRole('region', { name: 'Apps list' })).toBeVisible();
   await expect(page.getByText('No apps yet.')).toBeVisible();
