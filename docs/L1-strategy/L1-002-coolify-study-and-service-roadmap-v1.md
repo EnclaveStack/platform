@@ -6,9 +6,9 @@
 | Document ID | L1-002-coolify-study-and-service-roadmap-v1 |
 | Layer | L1 — Vision & Strategy |
 | Status | Draft |
-| Version | v16 |
+| Version | v17 |
 | Created | 2026-10-20 |
-| Last Updated | 2026-12-26 |
+| Last Updated | 2026-12-28 |
 | Owner | Soupler |
 | Reviewers | Soupler |
 | Copyright | © 2026 Soupler |
@@ -104,6 +104,7 @@ Each phase adds resource kinds that work in all three surfaces (console, CLI, Op
 | | durable caches, private images (Amazon ECR included), a command before each deploy, buckets that stay at another provider, an encrypted backup of EnclaveStack itself, dumps to and from other databases | MemoryDB, ECR, ECS one-off tasks, S3, AWS Backup | Memorystore, Artifact Registry, Cloud Run jobs | caches and buckets (v0.2), backups (v0.3) |
 | | the server as a service that keeps its computer awake | — | — | — |
 | | a network per project, CPU and process limits, data that survives a Docker clean-up, no deletes in a live project | VPC per account, task limits, deletion protection | VPC per project, deletion protection | projects (v0.7), networks (v0.4) (`L2-018`) |
+| **v0.12: see what you have** (released in 0.12.0) | running services by category; a PostgreSQL database's tables and rows, read only; the outside providers in use | Resource Explorer, RDS query editor | Asset Inventory, Cloud SQL Studio | projects (v0.7), connections (v0.9) (`L2-019`) |
 
 The catalogue (3.1) does not depend on later phases. It can start as soon as v0.3 lands, because entries only compose kinds that already exist.
 
@@ -125,6 +126,7 @@ The catalogue (3.1) does not depend on later phases. It can start as soon as v0.
 - **v0.10 is specified** (2026-10-26): `L2-016` closes what the roadmap still left open: functions, preview environments, a standby control plane, database TLS, setup scripts and access from other computers, volume backups, notifications on events and five more connections. Chosen with the owner: a function is a container image (not code plus a runtime), the control plane gets a standby with failover (not a consensus cluster), previews start from Git webhooks and the CLI, and the connections are Neon, Firebase, Auth0, Clerk and Sentry.
 - **0.10.0 is released** (2026-10-27) with everything in `L2-016`.
 - **0.11.0 is released** (2026-12-26): `L2-017` and `L2-018`, `L3-003` ADR-061 – ADR-071 and `L3-004` DAR-047 – DAR-048. It came from planning the move of a real product off AWS: 13 services, one database, a cache used as a queue, and files that stay in S3. Two uses decided its shape: a stage that is a true copy of production, and a small product served from a computer at home through a relay.
+- **0.12.0 is released** (2026-12-28): `L2-019` and `L3-003` ADR-072.
 
 ## Version history
 
@@ -146,3 +148,4 @@ The catalogue (3.1) does not depend on later phases. It can start as soon as v0.
 | v14 | 2026-12-26 | Soupler | v0.10 released; v0.11 (portable environments, `L2-017`) built |
 | v15 | 2026-12-26 | Soupler | v0.11: a network per project, limits, protection of data (`L2-018`) |
 | v16 | 2026-12-26 | Soupler | v0.11 released |
+| v17 | 2026-12-28 | Soupler | v0.12 (`L2-019`) released |

@@ -325,6 +325,7 @@ You describe what you want, and the **control plane** stores it. A **reconciler*
 | v0.9 | Public access (tunnels, the gate, edge machines), connections (Supabase) and installing without building | Released as 0.9.0 |
 | v0.10 | Functions, deploy on push and previews, a standby that takes over, database TLS and setup scripts, volume backups, event alerts, and connections for Neon, Firebase, Auth0, Clerk and Sentry | Released as 0.10.0 |
 | v0.11 | Bring a product from another cloud: environments in one file, copies and switches, durable caches, private images, a command before each deploy, buckets that stay at AWS, a backup of EnclaveStack itself, and a server that stays on. A private network per project, limits per app, and data that survives a Docker clean-up | Released as 0.11.0 |
+| v0.12 | See what you have: running services by category, a PostgreSQL database's tables and rows, and the outside providers you use | Released as 0.12.0 |
 
 Everything above is tested on all three surfaces and on real Docker. Not yet tried by hand:
 - two physical computers joined over a network, including a standby taking over;
