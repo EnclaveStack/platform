@@ -155,3 +155,10 @@ func TestAnEdgePeerReachesOnlyItsListeners(t *testing.T) {
 		t.Error("a bad reach entry was accepted")
 	}
 }
+
+// AppArmor's profile for wg, which Ubuntu 26.04 enforces, allows only this folder.
+func TestWireGuardSettingsWhereAppArmorAllows(t *testing.T) {
+	if !strings.HasPrefix(wgConfPath, "/etc/wireguard/") {
+		t.Errorf("wg can't read %s on Ubuntu 26.04", wgConfPath)
+	}
+}

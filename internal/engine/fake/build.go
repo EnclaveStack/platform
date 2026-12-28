@@ -74,6 +74,13 @@ func (d *Driver) HasImage(_ context.Context, _ *domain.Resource, ref string) (bo
 	return ok, nil
 }
 
+// LoseImages makes every built image disappear, as Docker's clean-up does to images nothing uses.
+func (d *Driver) LoseImages() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	clear(d.images)
+}
+
 // RemoveBuiltImages implements engine.Driver.
 func (d *Driver) RemoveBuiltImages(_ context.Context, r *domain.Resource, keep []string) error {
 	d.mu.Lock()

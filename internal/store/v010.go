@@ -37,10 +37,24 @@ func (q *Queries) Promote(ctx context.Context, machineID string, now time.Time) 
 	if _, err := q.q.ExecContext(ctx, `DELETE FROM standby_copies`); err != nil {
 		return 0, err
 	}
+	return q.RaiseEpoch(ctx)
+}
+
+// RaiseEpoch raises the epoch by one, so agents refuse whoever still uses the old one, and returns it.
+func (q *Queries) RaiseEpoch(ctx context.Context) (int64, error) {
 	if _, err := q.q.ExecContext(ctx, `UPDATE cluster SET epoch = epoch + 1 WHERE id = 1`); err != nil {
 		return 0, err
 	}
 	return q.Epoch(ctx)
+}
+
+// InterruptRuns fails every run still marked running and returns how many there were.
+func (q *Queries) InterruptRuns(ctx context.Context, message string, now time.Time) (int64, error) {
+	res, err := q.q.ExecContext(ctx, `UPDATE runs SET status = 'failed', message = ?, finished_at = ? WHERE status = 'running'`, message, ts(now))
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
 }
 
 // DatabaseCA is the CA that signs databases' TLS certificates (ADR-058).

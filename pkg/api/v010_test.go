@@ -50,9 +50,9 @@ func TestValidateFunction(t *testing.T) {
 		`{"image":"alpine:3.22","triggers":[{"schedule":"every day"}]}`:                     "spec.triggers[0].schedule",
 		`{"image":"alpine:3.22","triggers":[{"queue":"jobs","timeZone":"UTC"}]}`:            "spec.triggers[0].timeZone",
 		`{"image":"alpine:3.22","triggers":[{"queue":"jobs"},{"queue":"jobs"}]}`:            "spec.triggers[1].queue",
-		`{"image":"alpine:3.22","triggers":[{"bucket":"uploads","prefix":"../x/"}]}`:             "spec.triggers[0].prefix",
+		`{"image":"alpine:3.22","triggers":[{"bucket":"uploads","prefix":"../x/"}]}`:        "spec.triggers[0].prefix",
 		`{"image":"alpine:3.22","triggers":[{"queue":"jobs","prefix":"a/"}]}`:               "spec.triggers[0].prefix",
-		`{"image":"alpine:3.22","triggers":[{"bucket":"uploads"},{"bucket":"uploads"}]}`:              "spec.triggers[1]",
+		`{"image":"alpine:3.22","triggers":[{"bucket":"uploads"},{"bucket":"uploads"}]}`:    "spec.triggers[1]",
 	}
 	for raw, want := range cases {
 		if _, errs := norm10(t, KindFunction, raw); !strings.Contains(fields(errs), want) {

@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/enclavestack/platform/internal/dns"
 	"github.com/enclavestack/platform/internal/engine"
 	"github.com/enclavestack/platform/internal/engine/fake"
 	"github.com/enclavestack/platform/internal/server"
@@ -24,10 +25,13 @@ import (
 // Public access through the real API and reconciler on the fake engine, with an in-memory Cloudflare
 // and DNS (L2-014, L5-002 §11).
 
-func publicEnv(t *testing.T) (*testenv.Env, *client.Client) {
+func publicEnv(t *testing.T, more ...func(*server.Config)) (*testenv.Env, *client.Client) {
 	t.Helper()
 	env := testenv.Start(t, testenv.WithConfig(func(c *server.Config) {
 		c.TunnelConnectWait, c.TunnelCheck, c.TunnelDrift, c.TunnelRestart = 3*time.Second, time.Hour, time.Hour, 200*time.Millisecond
+		for _, f := range more {
+			f(c)
+		}
 	}))
 	c, _ := env.Token(t, api.ScopeWrite)
 	if _, err := c.CreateResource(context.Background(), api.KindApp, "web", api.AppSpec{Image: "nginx:1.27-alpine", Port: 80}); err != nil {
@@ -776,4 +780,78 @@ func TestAnEdgeMachineReachesOnlyItsRelayListeners(t *testing.T) {
 		}
 		return true
 	})
+}
+
+// A relay is ready once the main machine knows its address: a certificate asked for before that fails, and is
+// tried again only a minute later. The mesh's own pass is an hour away here. Found by TestEdgeMachine.
+func TestARelayIsAnnouncedBeforeItIsReady(t *testing.T) {
+	env, c := publicEnv(t, func(c *server.Config) { c.MeshEvery = time.Hour })
+	ctx := context.Background()
+	edge := env.AddEdge(t, c, "vps1")
+	relay, err := c.CreateResource(ctx, api.KindTunnel, "edge", api.TunnelSpec{Provider: api.TunnelRelay, Machine: "vps1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitReadyWithin(t, c, relay.ID, 15*time.Second)
+	if m := env.Fake.Mesh(); m == nil || len(m.Peers) != 1 || m.Peers[0].MachineID != edge.ID || len(m.Peers[0].Addresses) != 1 || len(m.Peers[0].Reach) != 2 {
+		t.Errorf("the relay is ready, and the main machine doesn't know it: %+v", m)
+	}
+}
+
+// A public domain leaves its name to the environment that has it, until its own project is the live one (ENV-07).
+func TestAPublicDomainWaitsForTheLiveMark(t *testing.T) {
+	env, c := publicEnv(t)
+	ctx := context.Background()
+	const account = "0123456789abcdef0123456789abcdef"
+	env.DNS.AddZone("example.com")
+	env.Cloudflare.AddZone("example.com", account)
+	if _, err := c.CreateResource(ctx, api.KindSecret, "cf-token", api.SecretSpec{Value: `{"apiToken":"t"}`}); err != nil {
+		t.Fatal(err)
+	}
+	z, err := c.CreateResource(ctx, api.KindZone, "example", api.ZoneSpec{Provider: api.ProviderCloudflare, Zone: "example.com", CredentialsSecret: "cf-token"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitReadyWithin(t, c, z.ID, 10*time.Second)
+	tun, err := c.CreateResource(ctx, api.KindTunnel, "home", api.TunnelSpec{Provider: api.TunnelCloudflare, CredentialsSecret: "cf-token", AccountID: account})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitReadyWithin(t, c, tun.ID, 15*time.Second)
+	env.DNS.Put(dns.Record{FQDN: "www.example.com", Type: "CNAME", Values: []string{"other.cfargotunnel.com"}, TTL: 1, Owner: "dom_of_another_server"})
+	d, err := c.CreateResource(ctx, api.KindDomain, "www", api.DomainSpec{Hostname: "www.example.com", App: "web", Tunnel: "home", Zone: "example"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	state := func(r api.Resource) any { m, _ := r.Outputs["dnsRecord"].(map[string]any); return m["state"] }
+	if r := waitReadyWithin(t, c, d.ID, 15*time.Second); state(r) != "held" {
+		t.Fatalf("outputs %v", r.Outputs)
+	}
+	if got := env.DNS.Lookup("www.example.com", "CNAME"); got.Values[0] != "other.cfargotunnel.com" {
+		t.Fatalf("the other environment's record was changed: %+v", got)
+	}
+	admin, _ := env.Token(t, "")
+	yes := true
+	if _, err := admin.UpdateProject(ctx, api.DefaultProject, api.UpdateProject{Live: &yes}); err != nil {
+		t.Fatal(err)
+	}
+	testenv.Eventually(t, 15*time.Second, "the name taken over", func() bool {
+		got := env.DNS.Lookup("www.example.com", "CNAME")
+		r, _ := c.GetResource(ctx, d.ID)
+		return got != nil && got.Owner == d.ID && state(r) == "created"
+	})
+	if events, _ := c.Events(ctx, d.ID, 30); !slices.ContainsFunc(events, func(e api.Event) bool { return e.Type == "record_taken" }) {
+		t.Errorf("no record_taken event: %+v", events)
+	}
+	// Another environment takes it back; deleting this domain leaves it there.
+	env.DNS.Put(dns.Record{FQDN: "www.example.com", Type: "CNAME", Values: []string{"other.cfargotunnel.com"}, TTL: 1, Owner: "dom_of_another_server"})
+	if _, err := c.DeleteResource(ctx, d.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.WaitGone(ctx, d.ID, 10*time.Millisecond); err != nil {
+		t.Fatal(err)
+	}
+	if got := env.DNS.Lookup("www.example.com", "CNAME"); got == nil {
+		t.Error("deleting a domain removed another environment's record")
+	}
 }

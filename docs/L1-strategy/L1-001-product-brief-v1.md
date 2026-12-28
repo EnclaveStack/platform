@@ -52,14 +52,14 @@ All three talk to one control-plane API; nothing is possible in one surface that
 - **API-first**: the HTTP API is the product; the console, CLI and provider are clients of it.
 - **Open source, no paid tier, no feature gates** (Apache License 2.0). There is no pricing model. Apache 2.0 over MIT, chosen with the owner on 2026-10-22: it grants users a licence to contributors' patents and ends it for anyone who sues over them, says the licence gives no right to the EnclaveStack name or logo, and takes contributions in under the same terms.
 - Familiar to anyone who has used a cloud console: each EnclaveStack service names the cloud service it replaces.
-- First proof workload: the Galiaraa platform (13 services, Postgres, Redis, object storage, video encoding) on one machine.
+- First proof workload: a real product with many services, Postgres, Redis, object storage and video encoding, on one machine.
 
 ## 5 · Success measures
 
 | Measure | Target |
 |---|---|
 | Time from install to first app live on a domain | ⚠️ GAP: set after the first usability test |
-| Galiaraa's full stack running on one machine | Yes / no — the v1.0 milestone |
+| A real product's full stack running on one machine | Yes / no — the v1.0 milestone |
 | Surface parity | Every v0.2 service kind is creatable, readable, updatable and deletable from console, CLI and OpenTofu — enforced by the e2e suite (`L5-002`) |
 | Control-plane API latency | p95 < 100 ms reads, < 300 ms writes at 50 concurrent clients (`L5-003`) |
 | Community adoption | ⚠️ GAP: GitHub stars, installs, contributors — set at public launch |

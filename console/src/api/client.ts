@@ -30,6 +30,7 @@ import type {
   MetricData,
   NotificationRecord,
   Project,
+  UpdateProject,
   ReceivedMessage,
   Resource,
   RestoreRequest,
@@ -71,7 +72,7 @@ export interface EnclaveApi {
   // v0.7 projects and people (L3-002 §10.1 – §10.3).
   listProjects(): Promise<Project[]>;
   createProject(name: string, description: string): Promise<Project>;
-  updateProject(name: string, description: string): Promise<Project>;
+  updateProject(name: string, change: UpdateProject): Promise<Project>;
   /** 409 PROJECT_NOT_EMPTY lists what's left in its details. */
   deleteProject(name: string): Promise<void>;
   listUsers(): Promise<UserSummary[]>;
@@ -94,7 +95,7 @@ export interface EnclaveApi {
   /** Fields present in `patch` replace the stored ones; `null` clears a field. */
   updateResource(id: string, patch: Record<string, unknown>, ifMatch: number): Promise<Resource>;
   deleteResource(id: string, ifMatch?: number): Promise<Resource>;
-  action(id: string, action: 'restart' | 'redeploy' | 'reconcile' | 'start' | 'stop' | 'purge' | 'refresh'): Promise<Resource>;
+  action(id: string, action: 'restart' | 'redeploy' | 'reconcile' | 'start' | 'stop' | 'purge' | 'refresh' | 'start-empty'): Promise<Resource>;
   getEvents(id: string): Promise<Event[]>;
   /** Container output, or with `build` a source app's latest build log. */
   getLogs(id: string, tail?: number, build?: boolean): Promise<LogLine[]>;
@@ -107,6 +108,8 @@ export interface EnclaveApi {
    * cache for mode "new", the source (phase updating) for "replace".
    */
   restore(id: string, req: RestoreRequest): Promise<Resource>;
+  /** Brings back the data from before the last copy (L3-002 §19.7). */
+  undoCopy(id: string): Promise<Resource>;
   /** A job's or backup's runs, newest first (one page). */
   listRuns(id: string): Promise<Run[]>;
   /** One run with its output tail. */

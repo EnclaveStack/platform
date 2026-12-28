@@ -47,6 +47,50 @@ type Project struct {
 	Description string    `json:"description"`
 	CreatedAt   time.Time `json:"createdAt"`
 	Resources   int       `json:"resources"`
+	// State is running, paused (its programs are off) or stopped (its data services too); see §19.6.
+	State string `json:"state"`
+	// Live marks the project that holds the real data: nothing may be copied over it (ENV-07).
+	Live bool `json:"live"`
+	// Isolated projects have a network of their own; the others share one (ISO-06, ADR-068).
+	Isolated bool `json:"isolated"`
+	// Settled is false while resources or runs are still changing to the state; Waiting names them.
+	Settled bool     `json:"settled"`
+	Waiting []string `json:"waiting"`
+	// CopiedFrom is the environment its data was last copied from, and CopiedAt when.
+	CopiedFrom string     `json:"copiedFrom,omitempty"`
+	CopiedAt   *time.Time `json:"copiedAt,omitempty"`
+}
+
+// Project states (ADR-066).
+const (
+	ProjectRunning = "running"
+	ProjectPaused  = "paused"
+	ProjectStopped = "stopped"
+)
+
+// ProjectStates lists every project state.
+var ProjectStates = []string{ProjectRunning, ProjectPaused, ProjectStopped}
+
+// programKinds act on their own: they serve, run or change something. dataServiceKinds only answer them.
+var (
+	programKinds     = []Kind{KindApp, KindFunction, KindJob, KindTranscoder, KindTopic, KindVM, KindDomain, KindRecord}
+	dataServiceKinds = []Kind{KindDatabase, KindCache, KindSearch, KindEmail, KindCDN, KindLoadBalancer, KindBackup}
+)
+
+// OffIn reports whether a kind is off while its project is in state.
+func (k Kind) OffIn(state string) bool {
+	switch state {
+	case ProjectPaused:
+		return slices.Contains(programKinds, k)
+	case ProjectStopped:
+		return slices.Contains(programKinds, k) || slices.Contains(dataServiceKinds, k)
+	}
+	return false
+}
+
+// KeepsData reports whether a kind has data of its own on its machine (L2-018 DAT-02).
+func (k Kind) KeepsData() bool {
+	return k == KindDatabase || k == KindCache || k == KindSearch || k == KindVolume || k == KindBucket
 }
 
 // ProjectList wraps projects.
@@ -61,9 +105,16 @@ type CreateProject struct {
 }
 
 // UpdateProject is the body of PATCH /projects/{name}.
+// A nil field isn't changed.
 type UpdateProject struct {
-	Description string `json:"description"`
+	Description *string `json:"description,omitempty"`
+	State       *string `json:"state,omitempty"`
+	Live        *bool   `json:"live,omitempty"`
+	CopiedFrom  *string `json:"copiedFrom,omitempty"`
 }
+
+// CopiedFromMaxLen bounds an environment's name in CopiedFrom.
+const CopiedFromMaxLen = 80
 
 // ProjectDescriptionMaxLen bounds a project's description.
 const ProjectDescriptionMaxLen = 280
@@ -81,7 +132,19 @@ func validateDescription(d string) []FieldError {
 }
 
 // ValidateUpdateProject checks a project change.
-func ValidateUpdateProject(p UpdateProject) []FieldError { return validateDescription(p.Description) }
+func ValidateUpdateProject(p UpdateProject) []FieldError {
+	var errs []FieldError
+	if p.Description != nil {
+		errs = validateDescription(*p.Description)
+	}
+	if p.State != nil && !slices.Contains(ProjectStates, *p.State) {
+		errs = append(errs, FieldError{Field: "state", Code: FieldNotAllowed, Message: "Use running, paused or stopped."})
+	}
+	if p.CopiedFrom != nil && (strings.TrimSpace(*p.CopiedFrom) == "" || len(*p.CopiedFrom) > CopiedFromMaxLen) {
+		errs = append(errs, FieldError{Field: "copiedFrom", Code: FieldInvalidFormat, Message: fmt.Sprintf("Name the environment, in at most %d characters.", CopiedFromMaxLen)})
+	}
+	return errs
+}
 
 // User statuses.
 const (
@@ -1134,6 +1197,8 @@ func validateSecretSource(src SecretSource) []FieldError {
 const (
 	ActionTest    = "test"
 	ActionRefresh = "refresh"
+	// ActionStartEmpty makes a resource again whose data is gone (DAT-03).
+	ActionStartEmpty = "start-empty"
 )
 
 // TestOutcome is one target's answer to a test.

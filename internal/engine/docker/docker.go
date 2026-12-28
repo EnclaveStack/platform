@@ -14,7 +14,7 @@ import (
 	"net"
 	"net/netip"
 	"os"
-	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -25,7 +25,7 @@ import (
 	"github.com/docker/docker/api/types/container"
 	"github.com/docker/docker/api/types/image"
 	"github.com/docker/docker/api/types/network"
-	"github.com/docker/docker/api/types/volume"
+	dockerregistry "github.com/docker/docker/api/types/registry"
 	"github.com/docker/docker/client"
 	"github.com/docker/docker/pkg/stdcopy"
 	"github.com/docker/go-connections/nat"
@@ -33,6 +33,7 @@ import (
 	hcbuild "github.com/enclavestack/platform/internal/build"
 	"github.com/enclavestack/platform/internal/domain"
 	"github.com/enclavestack/platform/internal/engine"
+	"github.com/enclavestack/platform/internal/registry"
 	"github.com/enclavestack/platform/pkg/api"
 )
 
@@ -101,25 +102,27 @@ type Driver struct {
 	edgeMu  sync.Mutex
 	edgeErr string // the last edge start failure, shown in EdgeStatus
 
+	registry registry.Client // signs in to private registries (ADR-062)
+
 	addrMu   sync.Mutex
 	reserved map[string]time.Time // "<network>/<address>" handed out to a container not yet started
 
-	fwMu           sync.Mutex
-	applied        map[string]appliedRules // container ID → the rules loaded into it (ADR-021)
-	imgMu          sync.Mutex
-	netfilterReady bool
-	vmlinkReady    bool
-	meshReady      bool
+	fwMu    sync.Mutex
+	applied map[string]appliedRules // container ID → the rules loaded into it (ADR-021)
+	imgMu   sync.Mutex
 
 	meshMu sync.Mutex
 	mesh   *meshState // the last mesh configuration (ADR-045); nil with one machine
+
+	keeperMu      sync.Mutex
+	keeperChecked time.Time // when the drift check last looked at the keeper (ADR-070)
 
 	brokerMu   sync.Mutex
 	brokerConf []byte // the configuration last written into the broker (ADR-029)
 }
 
-// New connects to Docker using DOCKER_HOST, falling back to Docker Desktop's per-user socket on
-// macOS when the default socket is absent. It does not require Docker to be running yet.
+// New connects to Docker using DOCKER_HOST, else to the first engine that answers at a known place
+// (engineSockets). It does not require Docker to be running yet.
 func New(opts Options) (*Driver, error) {
 	if opts.PublishAddress == "" {
 		opts.PublishAddress = "127.0.0.1"
@@ -143,18 +146,12 @@ func New(opts Options) (*Driver, error) {
 		opts.Log = slog.Default()
 	}
 	clientOpts := []client.Opt{client.FromEnv, client.WithAPIVersionNegotiation()}
-	if os.Getenv("DOCKER_HOST") == "" {
-		if _, err := os.Stat("/var/run/docker.sock"); err != nil {
-			if home, herr := os.UserHomeDir(); herr == nil {
-				desktop := filepath.Join(home, ".docker", "run", "docker.sock")
-				if _, err := os.Stat(desktop); err == nil {
-					clientOpts = append(clientOpts, client.WithHost("unix://"+desktop))
-				}
-			}
-		}
-	}
-	if opts.DockerHost != "" {
+	switch {
+	case opts.DockerHost != "":
 		clientOpts = append(clientOpts, client.WithHost(opts.DockerHost))
+	case os.Getenv("DOCKER_HOST") == "" && runtime.GOOS != "windows":
+		home, _ := os.UserHomeDir()
+		clientOpts = append(clientOpts, client.WithDialContext(dialFirst(engineSockets(home, os.Getenv))))
 	}
 	cli, err := client.NewClientWithOpts(clientOpts...)
 	if err != nil {
@@ -219,11 +216,16 @@ type plan struct {
 	privateFiles map[string]map[string][]byte
 	fileOwner    int
 	exposed      bool
+	// What the container may use and do (ADR-069).
+	cpus        float64
+	app         bool // an app's limits, not a data service's
+	dockerPerms bool
+	hasData     bool // its volume must be there (ADR-071)
 }
 
 func (d *Driver) planFor(in engine.EnsureInput) (plan, error) {
 	p, err := d.basePlan(in)
-	p.placement, p.mounts = in.Placement, in.Mounts
+	p.placement, p.mounts, p.hasData = in.Placement, in.Mounts, in.HasData
 	return p, err
 }
 
@@ -239,15 +241,20 @@ func (d *Driver) basePlan(in engine.EnsureInput) (plan, error) {
 	case api.CDNSpec:
 		return cdnPlan(in.CDN)
 	case api.CacheSpec:
+		policy := "allkeys-lru"
+		if s.Mode == api.CacheModeDurable { // nothing is evicted: writes are refused at the limit (ADR-061)
+			policy = "noeviction"
+		}
 		return plan{image: redisImage, port: engine.RedisPort, publish: true, mount: "/data", memoryMiB: s.MaxMemoryMiB + domain.CacheOverheadMiB,
-			cmd:        []string{"redis-server", "--appendonly", "yes", "--maxmemory", strconv.Itoa(s.MaxMemoryMiB) + "mb", "--maxmemory-policy", "allkeys-lru"},
+			cmd:        []string{"redis-server", "--appendonly", "yes", "--maxmemory", strconv.Itoa(s.MaxMemoryMiB) + "mb", "--maxmemory-policy", policy},
 			healthTest: []string{"CMD", "redis-cli", "ping"}}, nil
 	case api.AppSpec:
 		env := make([]string, 0, len(in.Env))
 		for k, v := range in.Env {
 			env = append(env, k+"="+v)
 		}
-		return plan{image: s.Image, cmd: s.Command, env: env, port: s.Port, publish: s.Publish, memoryMiB: s.MemoryMiB}, nil
+		return plan{image: s.Image, cmd: s.Command, env: env, port: s.Port, publish: s.Publish, memoryMiB: s.MemoryMiB,
+			cpus: s.CPUs, app: true, dockerPerms: s.DockerPermissions}, nil
 	}
 	return plan{}, engine.Permanent(fmt.Errorf("the docker driver has no plan for a %s", r.Kind))
 }
@@ -270,7 +277,7 @@ func (d *Driver) Ensure(ctx context.Context, in engine.EnsureInput, report engin
 	name := engine.ContainerName(r)
 
 	report.Step("pull", api.StepActive)
-	if err := d.ensureImage(ctx, p.image, in.Recreate); err != nil {
+	if err := d.ensureImage(ctx, p.image, in.Recreate); err != nil { // EnclaveStack's own public images
 		return nil, err
 	}
 	report.Step("pull", api.StepDone)
@@ -371,7 +378,13 @@ func (d *Driver) classify(err error) error {
 	return err
 }
 
+// ensureImage makes a public image available here, pulling it when it's missing or force is set.
 func (d *Driver) ensureImage(ctx context.Context, ref string, force bool) error {
+	return d.ensurePrivateImage(ctx, ref, force, nil)
+}
+
+// ensurePrivateImage is ensureImage with credentials, used only when it really pulls (ADR-062).
+func (d *Driver) ensurePrivateImage(ctx context.Context, ref string, force bool, cr *registry.Credentials) error {
 	if hcbuild.IsLocal(ref) { // built here: never pulled, even on a redeploy (ADR-019)
 		if ok, err := d.ImageExists(ctx, ref); err != nil {
 			return err
@@ -389,9 +402,21 @@ func (d *Driver) ensureImage(ctx context.Context, ref string, force bool) error 
 	}
 	pctx, cancel := context.WithTimeout(ctx, pullTimeout)
 	defer cancel()
-	rc, err := d.cli.ImagePull(pctx, ref, image.PullOptions{})
+	var opts image.PullOptions
+	if cr != nil {
+		s, err := d.registry.SignIn(pctx, cr, ref)
+		if errors.Is(err, registry.ErrRefused) {
+			return engine.Permanent(fmt.Errorf("pull image %s: %w", ref, err))
+		} else if err != nil {
+			return fmt.Errorf("pull image %s: %w", ref, err)
+		}
+		if opts.RegistryAuth, err = dockerregistry.EncodeAuthConfig(dockerregistry.AuthConfig{Username: s.Username, Password: s.Password, ServerAddress: s.Server}); err != nil {
+			return fmt.Errorf("encode the sign-in for %s: %w", s.Server, err)
+		}
+	}
+	rc, err := d.cli.ImagePull(pctx, ref, opts)
 	if err != nil {
-		return d.classify(fmt.Errorf("pull image %s: %w", ref, err))
+		return d.pullError(ref, cr, err)
 	}
 	defer rc.Close()
 	dec := json.NewDecoder(rc)
@@ -408,9 +433,25 @@ func (d *Driver) ensureImage(ctx context.Context, ref string, force bool) error 
 			return d.classify(fmt.Errorf("pull image %s: %w", ref, err))
 		}
 		if msg.Error != "" {
-			return d.classify(fmt.Errorf("pull image %s: %s", ref, msg.Error))
+			return d.pullError(ref, cr, errors.New(msg.Error))
 		}
 	}
+}
+
+// pullRefusals are how registries say no, in lower case: Docker Hub, GitHub, ECR and the plain registry
+// differ, and so do Docker's two image stores ("unauthorized: …" and "401 Unauthorized").
+var pullRefusals = []string{"unauthorized", "pull access denied", "authentication required", "no basic auth credentials", "denied: ", "403 forbidden"}
+
+// pullError explains a failed pull. A refusal names the credentials to look at, and trying again won't help.
+func (d *Driver) pullError(ref string, cr *registry.Credentials, err error) error {
+	err = fmt.Errorf("pull image %s: %w", ref, err)
+	if errors.Is(unavailable(err), engine.ErrUnavailable) || !slices.ContainsFunc(pullRefusals, func(s string) bool { return strings.Contains(strings.ToLower(err.Error()), s) }) {
+		return d.classify(err)
+	}
+	if cr != nil {
+		return engine.Permanent(fmt.Errorf("%w. The registry refused the credentials in the secret %s", err, cr.Secret))
+	}
+	return engine.Permanent(fmt.Errorf("%w. If the image is private, set its image credentials", err))
 }
 
 func (d *Driver) ensureNetwork(ctx context.Context) error {
@@ -485,10 +526,12 @@ func (d *Driver) inspect(ctx context.Context, name string) (*container.InspectRe
 	return &c, nil
 }
 
+// remove deletes a container and the unnamed volumes its image declared (postgres and registry do), which
+// nothing could find again. Named volumes, where every resource keeps its data, stay.
 func (d *Driver) remove(ctx context.Context, name string) error {
 	rctx, cancel := context.WithTimeout(ctx, stepTimeout)
 	defer cancel()
-	err := d.cli.ContainerRemove(rctx, name, container.RemoveOptions{Force: true})
+	err := d.cli.ContainerRemove(rctx, name, container.RemoveOptions{Force: true, RemoveVolumes: true})
 	if err != nil && !cerrdefs.IsNotFound(err) {
 		return d.classify(fmt.Errorf("remove %s: %w", name, err))
 	}
@@ -508,9 +551,13 @@ func (d *Driver) create(ctx context.Context, r *domain.Resource, name, alias str
 	host := &container.HostConfig{
 		RestartPolicy: container.RestartPolicy{Name: container.RestartPolicyUnlessStopped},
 		PortBindings:  nat.PortMap{},
-		Resources:     container.Resources{Memory: int64(p.memoryMiB) << 20},
+		Resources:     dataLimits(p.memoryMiB),
 		// Never privileged, never host network, never host mounts (L3-006 §2).
 	}
+	if p.app {
+		host.Resources = d.appLimits(ctx, p.memoryMiB, p.cpus)
+	}
+	restrict(host, p.dockerPerms)
 	for _, cp := range append([]int{p.port}, p.extraPorts...) {
 		if cp <= 0 {
 			continue
@@ -534,11 +581,8 @@ func (d *Driver) create(ctx context.Context, r *domain.Resource, name, alias str
 	}
 	if p.mount != "" {
 		vol := engine.VolumeName(r)
-		vctx, cancel := context.WithTimeout(ctx, stepTimeout)
-		_, err := d.cli.VolumeCreate(vctx, volume.CreateOptions{Name: vol, Labels: map[string]string{LabelManaged: "true", LabelResourceID: r.ID}})
-		cancel()
-		if err != nil {
-			return d.classify(fmt.Errorf("create volume %s: %w", vol, err))
+		if err := d.dataVolume(ctx, engine.EnsureInput{Resource: r, HasData: p.hasData}, vol); err != nil {
+			return err
 		}
 		host.Binds = []string{vol + ":" + p.mount}
 	}
@@ -693,7 +737,7 @@ func (d *Driver) Delete(ctx context.Context, r *domain.Resource, store engine.Ob
 		return d.deleteVolume(ctx, r)
 	case api.KindApp, api.KindJob, api.KindFunction:
 		// Every container labelled with the resource: an app's revisions, a job's or function's runs in progress.
-		revs, err := d.revisions(ctx, r)
+		revs, err := d.containersOf(ctx, r)
 		if err != nil {
 			return err
 		}
@@ -705,16 +749,12 @@ func (d *Driver) Delete(ctx context.Context, r *domain.Resource, store engine.Ob
 	if err := d.remove(ctx, engine.ContainerName(r)); err != nil {
 		return err
 	}
-	vctx, cancel := context.WithTimeout(ctx, stepTimeout)
-	defer cancel()
-	if err := d.cli.VolumeRemove(vctx, engine.VolumeName(r), true); err != nil && !cerrdefs.IsNotFound(err) {
-		return d.classify(fmt.Errorf("remove volume: %w", err))
-	}
-	return nil
+	return d.removeVolume(ctx, engine.VolumeName(r))
 }
 
 // Health implements engine.Driver.
 func (d *Driver) Health(ctx context.Context, r *domain.Resource, store engine.ObjectStore) (engine.Health, error) {
+	d.checkKeeper(ctx)
 	if r.Kind == api.KindBucket {
 		return d.bucketHealth(ctx, r, store)
 	}

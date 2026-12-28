@@ -47,6 +47,8 @@ func engineSQL(t *testing.T, d *Driver, r *domain.Resource, s api.DatabaseSpec, 
 	env := []string{"ES_USER=" + ident, "ES_PW=" + password, "ES_DB=" + ident, "ES_Q=" + stmt}
 	name := engine.ContainerName(r)
 	switch s.Engine {
+	case api.EnginePostgres:
+		return run(t, d, name, env, "sh", "-c", `PGPASSWORD="$ES_PW" psql -h 127.0.0.1 -U "$ES_USER" -d "$ES_DB" -v ON_ERROR_STOP=1 -qAtc "$ES_Q"`)
 	case api.EngineMySQL:
 		return run(t, d, name, env, "sh", "-c", `MYSQL_PWD="$ES_PW" mysql -h 127.0.0.1 -u"$ES_USER" -N -e "$ES_Q" "$ES_DB"`)
 	case api.EngineMongoDB:
@@ -65,6 +67,7 @@ func TestDatabaseEnginesStartDumpAndRestore(t *testing.T) {
 		spec                   api.DatabaseSpec
 		setup, insert, wipe, q string
 	}{
+		{api.DatabaseSpec{Engine: api.EnginePostgres, Version: "15"}, "CREATE EXTENSION pgcrypto; CREATE EXTENSION pg_trgm; CREATE TABLE kept (v text)", "INSERT INTO kept VALUES ('survives')", "DELETE FROM kept", "SELECT v FROM kept"},
 		{api.DatabaseSpec{Engine: api.EngineMySQL, Version: "8.4"}, "CREATE TABLE kept (v VARCHAR(20))", "INSERT INTO kept VALUES ('survives')", "DELETE FROM kept", "SELECT v FROM kept"},
 		{api.DatabaseSpec{Engine: api.EngineMongoDB, Version: "7.0"}, "db.createCollection('kept')", "db.kept.insertOne({v: 'survives'})", "db.kept.deleteMany({})", "db.kept.findOne().v"},
 		{api.DatabaseSpec{Engine: api.EngineClickHouse, Version: "26.3"}, "CREATE TABLE kept (v String) ENGINE = MergeTree ORDER BY v", "INSERT INTO kept VALUES ('survives')", "TRUNCATE TABLE kept", "SELECT v FROM kept"},
@@ -395,9 +398,19 @@ func TestTranscodeWritesALadderAndRenditions(t *testing.T) {
 		return dir
 	}
 	probe := func(dir string, args ...string) string {
-		out, err := exec.CommandContext(ctx, "docker", append([]string{"run", "--rm", "-v", dir + ":/w", "--entrypoint", "ffprobe", d.opts.TranscodeImage, "-v", "error"}, args...)...).Output()
-		if err != nil {
-			t.Fatalf("ffprobe %v: %v", args, err)
+		// Copied in, not mounted: Colima doesn't share macOS's temporary folder with Docker.
+		name := "es-it-probe-" + suffix()
+		defer func() { _ = d.remove(ctx, name) }()
+		var out []byte
+		for _, c := range [][]string{
+			append([]string{"create", "--name", name, "--entrypoint", "ffprobe", d.opts.TranscodeImage, "-v", "error"}, args...),
+			{"cp", dir + "/.", name + ":/w"},
+			{"start", "-a", name},
+		} {
+			var err error
+			if out, err = exec.CommandContext(ctx, "docker", c...).Output(); err != nil {
+				t.Fatalf("docker %v: %v", c, err)
+			}
 		}
 		return strings.TrimSpace(strings.Split(strings.TrimSpace(string(out)), "\n")[0])
 	}

@@ -47,6 +47,22 @@ func (r *Reconciler) resolveMounts(ctx context.Context, project string, mounts [
 	return out, nil
 }
 
+// volumeStillThere refuses to make a volume again that had files and is gone (ADR-071).
+func (r *Reconciler) volumeStillThere(ctx context.Context, res *domain.Resource) error {
+	had, err := r.Store.HasData(ctx, res.ID)
+	if err != nil || !had {
+		return err
+	}
+	h, err := r.Driver.Health(ctx, res, engine.ObjectStore{})
+	if err != nil {
+		return err
+	}
+	if h == engine.Missing {
+		return engine.DataGone(res)
+	}
+	return nil
+}
+
 func (r *Reconciler) ensureVolume(ctx context.Context, res *domain.Resource, rep engine.Reporter) (engine.Outputs, error) {
 	raw, _, err := api.NormalizeSpec(api.KindVolume, res.Spec)
 	if err != nil {
@@ -63,8 +79,13 @@ func (r *Reconciler) ensureVolume(ctx context.Context, res *domain.Resource, rep
 			return nil, err
 		}
 		out[OutputSizeGiB] = s.SizeGiB
-	} else if err := r.Driver.EnsureVolume(ctx, res); err != nil {
-		return nil, err
+	} else {
+		if err := r.volumeStillThere(ctx, res); err != nil {
+			return nil, err
+		}
+		if err := r.Driver.EnsureVolume(ctx, res); err != nil {
+			return nil, err
+		}
 	}
 	rep.Step("create", api.StepDone)
 
@@ -88,6 +109,11 @@ func (r *Reconciler) ensureVolume(ctx context.Context, res *domain.Resource, rep
 		out[OutputRestoredFrom] = from
 	} else if from, ok := res.Outputs[OutputRestoredFrom]; ok {
 		out[OutputRestoredFrom] = from
+	}
+	if s.Type == api.VolumeFilesystem {
+		if err := r.keepCopies(ctx, res, engine.EnsureInput{Resource: res, Spec: s}, out, rep); err != nil {
+			return nil, err
+		}
 	}
 	rep.Step("fill", api.StepDone)
 	r.volumeFacts(ctx, res, s, out, true)

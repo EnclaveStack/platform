@@ -85,8 +85,8 @@ func TestNormalizeDatabaseCacheBucketSecret(t *testing.T) {
 	if len(errs) != 0 || !reflect.DeepEqual(s, DatabaseSpec{Engine: "postgres", Version: "16"}) {
 		t.Errorf("database defaults: %+v %v", s, errs)
 	}
-	if _, errs, _ := NormalizeSpec(KindDatabase, json.RawMessage(`{"version":"15"}`)); codes(errs)["spec.version"] != FieldNotAllowed {
-		t.Errorf("version 15 accepted: %v", errs)
+	if _, errs, _ := NormalizeSpec(KindDatabase, json.RawMessage(`{"version":"14"}`)); codes(errs)["spec.version"] != FieldNotAllowed {
+		t.Errorf("version 14 accepted: %v", errs)
 	}
 	if _, errs, _ := NormalizeSpec(KindDatabase, json.RawMessage(`{"engine":"oracle"}`)); codes(errs)["spec.engine"] != FieldNotAllowed {
 		t.Errorf("oracle accepted: %v", errs)

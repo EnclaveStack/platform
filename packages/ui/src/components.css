@@ -141,6 +141,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .es-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; background: currentColor; }
 .es-status-ok { color: var(--es-ok-ink); } .es-status-ok .es-dot, .es-dot.es-status-ok { background: var(--es-ok); }
 .es-status-busy { color: var(--es-warn-ink); } .es-status-busy .es-dot, .es-dot.es-status-busy { background: var(--es-warn); }
+.es-status-idle { color: var(--es-muted); } .es-status-idle .es-dot, .es-dot.es-status-idle { background: var(--es-subtle); }
 .es-status-bad { color: var(--es-bad-ink); } .es-status-bad .es-dot, .es-dot.es-status-bad { background: var(--es-bad); }
 
 /* ── Surfaces ───────────────────────────────────────── */

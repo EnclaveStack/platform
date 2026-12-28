@@ -52,8 +52,9 @@ func TestPreviewsFromWebhooksAndByHand(t *testing.T) {
 	env.Git.Push(repoURL, "refs/pull/7/head", map[string]string{"Dockerfile": "FROM busybox:1.37\n"})
 	create(t, c, api.KindSecret, "web-hook", api.SecretSpec{Value: "s3cret"})
 	app := create(t, c, api.KindApp, "web", api.AppSpec{Port: 8080, Env: map[string]string{"LEVEL": "1"},
-		Source:   &api.GitSource{Git: repoURL, Ref: "main", WebhookSecret: "web-hook", DeployOnPush: true},
-		Previews: &api.Previews{Enabled: true, MaxActive: 1, Domain: &api.PreviewDomain{Suffix: "preview.example.com"}}})
+		BeforeDeploy: &api.BeforeDeploy{Command: []string{"migrate"}},
+		Source:       &api.GitSource{Git: repoURL, Ref: "main", WebhookSecret: "web-hook", DeployOnPush: true},
+		Previews:     &api.Previews{Enabled: true, MaxActive: 1, Domain: &api.PreviewDomain{Suffix: "preview.example.com"}}})
 	if app.Outputs["webhookUrl"] != c.BaseURL+api.HookPath+app.ID && app.Outputs["webhookUrl"] != api.HookPath+app.ID {
 		t.Errorf("webhook URL %v", app.Outputs["webhookUrl"])
 	}
@@ -82,6 +83,9 @@ func TestPreviewsFromWebhooksAndByHand(t *testing.T) {
 	s := mustSpec(t, pv)
 	if s.Source.Ref != "refs/pull/7/head" || s.Previews != nil || s.Source.WebhookSecret != "" || s.Env[api.EnvPreview] != "web-pr-7" || s.Env["LEVEL"] != "1" {
 		t.Errorf("preview spec %+v %+v", s, s.Source)
+	}
+	if s.BeforeDeploy != nil { // it would change the parent's database (L2-017 BFD-06)
+		t.Errorf("the preview runs %v before its deploys", s.BeforeDeploy.Command)
 	}
 	if pv.Outputs["previewOf"] != "web" || pv.Outputs["pullRequest"] != float64(7) || pv.Outputs["expiresAt"] == nil {
 		t.Errorf("preview outputs %v", pv.Outputs)

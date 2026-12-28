@@ -17,7 +17,7 @@
 
 ## Purpose
 
-A transcoder (`L2-008` TRN-*) converts media dropped in a bucket folder with fixed presets. That is enough to try it, not enough to run a video product on. Running Galiaraa's video service on EnclaveStack (it uses AWS Elemental MediaConvert today) showed what is missing:
+A transcoder (`L2-008` TRN-*) converts media dropped in a bucket folder with fixed presets. That is enough to try it, not enough to run a video product on. Running a real product's video service on EnclaveStack (it uses AWS Elemental MediaConvert today) showed what is missing:
 
 1. **Its own outputs**: an adaptive HLS ladder (several qualities, portrait 9:16, set bitrates, keyframes every 2 seconds so players switch quality smoothly) with a master playlist, and single MP4 files of a chosen size.
 2. **A "done" message**: the app learns that a video finished, or failed, and where the outputs are, instead of polling the bucket.
@@ -33,7 +33,7 @@ Product decisions taken with the owner on 2026-10-24:
 
 ## 1 · The user story
 
-> Galiaraa's users upload portrait videos. The video service writes each upload to `media/incoming/` with the tag `video-id` set to its ID. A transcoder `videos` turns each into an HLS ladder (360p, 480p, 720p and 1080p, 2-second keyframes, 6-second segments) under `media/processed/<video-id>/hls/`, with `master.m3u8` the player loads. When a video is done, EnclaveStack calls the video service's webhook, signed with a shared secret, saying `succeeded`, the master playlist's key and `video-id`. A second transcoder, `selfies`, turns identity-check selfies into one private 720×1280 MP4 the same way.
+> Acme's users upload portrait videos. The video service writes each upload to `media/incoming/` with the tag `video-id` set to its ID. A transcoder `videos` turns each into an HLS ladder (360p, 480p, 720p and 1080p, 2-second keyframes, 6-second segments) under `media/processed/<video-id>/hls/`, with `master.m3u8` the player loads. When a video is done, EnclaveStack calls the video service's webhook, signed with a shared secret, saying `succeeded`, the master playlist's key and `video-id`. A second transcoder, `selfies`, turns identity-check selfies into one private 720×1280 MP4 the same way.
 
 ## 2 · Requirements
 

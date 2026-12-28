@@ -244,6 +244,32 @@ func TestCrashingAppReportsItsOutput(t *testing.T) {
 	}
 }
 
+// An app that is started again and keeps crashing is never ready, however often it is tried: Docker lists it as
+// running for a moment after each restart.
+func TestACrashingAppIsNeverReadyOnALaterAttempt(t *testing.T) {
+	d := newDriver(t)
+	ctx := context.Background()
+	r := resource(api.KindApp, "it-loop-"+suffix())
+	cleanup(t, d, r, engine.ObjectStore{})
+	in := engine.EnsureInput{Resource: r, Revision: 1, Spec: api.AppSpec{Image: "busybox:1.36", Port: 8080, MemoryMiB: 64,
+		Command: []string{"sh", "-c", "[ -e /bad ] && { sleep 1; exit 3; }; httpd -f -p 8080 -h /"}}}
+	out := ensure(t, d, in)
+	r.ServingRevision = 1
+	name := engine.RevisionName(r, 1)
+	if res, err := d.exec(ctx, name, []string{"touch", "/bad"}, nil); err != nil || res.ExitCode != 0 {
+		t.Fatal(err, res, out)
+	}
+	if err := d.cli.ContainerStop(ctx, name, container.StopOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	for attempt := range 5 {
+		if _, err := d.Ensure(ctx, in, &steps{}); err == nil {
+			t.Fatalf("attempt %d says that a crashing app is ready", attempt+1)
+		}
+		time.Sleep(300 * time.Millisecond) // somewhere else in the crash loop each time
+	}
+}
+
 func TestMissingImageIsPermanent(t *testing.T) {
 	d := newDriver(t)
 	r := resource(api.KindApp, "it-missing-"+suffix())

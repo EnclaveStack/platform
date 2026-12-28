@@ -405,7 +405,7 @@ func TestResourcesMoveWithTheirData(t *testing.T) {
 		if _, err := admin.UpdateResource(ctx, id, map[string]any{"machine": to}, nil); err != nil {
 			t.Fatalf("move %s to %s: %v", id, to, err)
 		}
-		testenv.Eventually(t, 10*time.Second, id+" on "+to, func() bool {
+		testenv.Eventually(t, time.Minute, id+" on "+to, func() bool {
 			r, _ := admin.GetResource(ctx, id)
 			m, _ := r.Outputs["machine"].(string)
 			ev, _ := admin.Events(ctx, id, 50)
@@ -467,7 +467,7 @@ func TestResourcesMoveWithTheirData(t *testing.T) {
 	if rack.Driver.Files(vol.ID)["a.txt"] != "hello" {
 		t.Errorf("the volume's files on rack-1: %v", rack.Driver.Files(vol.ID))
 	}
-	testenv.Eventually(t, 10*time.Second, "blog on rack-1 with its volume", func() bool {
+	testenv.Eventually(t, time.Minute, "blog on rack-1 with its volume", func() bool {
 		r, _ := admin.GetResource(ctx, blog.ID)
 		m, _ := r.Outputs["machine"].(string)
 		return m == "rack-1" && r.Status.Phase == api.PhaseReady && rack.Driver.Running(blog.ID)

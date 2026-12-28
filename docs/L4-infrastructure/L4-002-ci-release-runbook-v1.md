@@ -6,9 +6,9 @@
 | Document ID | L4-002-ci-release-runbook-v1 |
 | Layer | L4 — Infrastructure |
 | Status | Draft |
-| Version | v11 |
+| Version | v14 |
 | Created | 2026-10-20 |
-| Last Updated | 2026-10-27 |
+| Last Updated | 2026-12-27 |
 | Owner | Soupler |
 | Reviewers | Soupler |
 | Copyright | © 2026 Soupler |
@@ -38,6 +38,7 @@ make lint                                              # vet (incl. tagged suite
 make provider-acceptance                               # needs `tofu`; sets TF_ACC, TF_ACC_TERRAFORM_PATH, TF_ACC_PROVIDER_NAMESPACE=hashicorp, TF_ACC_PROVIDER_HOST=registry.opentofu.org
 make console-e2e                                       # needs Chrome (Playwright uses channel "chrome")
 make engine-docker && make e2e                         # needs Docker running and `tofu`
+make e2e-machines && make e2e-machines EDGE=1          # two machines, then an edge machine with a relay; needs Docker and nothing else managed by EnclaveStack on it
 make engine-qemu                                       # needs QEMU 8+ with HVF (macOS) or KVM (Linux); skips with the reason otherwise
 make load                                              # needs k6; DURATION=30s to shorten
 ```
@@ -97,7 +98,9 @@ The Engine E2E job opens `/dev/kvm` to the runner's user with a udev rule, insta
 
 `go.yml` gains **Machines E2E** (`make e2e-machines`): the server runs in a container on the runner's Docker, and a Docker-in-Docker container acts as the second machine (ADR-042 – ADR-047). It joins, places, reaches across machines through a private network, moves a cache with its data, and cuts the agent off so an app restarts elsewhere. It runs on every pull request and becomes a required check in the same PR that adds it. The real-Docker suite (`make engine-docker`) gains the two-engine mesh test, which also uses Docker-in-Docker; GitHub's Ubuntu runners allow privileged containers.
 
-`make engine-docker` runs with `-timeout 30m` (`go test` stops a package after 10 minutes by default, and this package takes about that long; a run on 2026-10-23 was killed at 10 m while every test was passing, and left `es-system-probe` behind). The rolling-deploy test's failure message lists what Docker reports for each container, so a CI failure says why the driver and the daemon disagree.
+`make engine-docker` runs with `-timeout 30m` (`go test` stops a package after 10 minutes by default, and this package takes about that long; a run on 2026-10-23 was killed at 10 m while every test was passing, and left `es-system-probe` behind). The rolling-deploy test's failure message lists what Docker reports for each container, so a CI failure says why the driver and the daemon disagree. **Go Tests**, `make test` and `pnpm test` run with `-timeout 25m` for the same reason: `internal/cli` and `internal/reconciler` take about 10 minutes each with the race detector on a slow CI computer (stopped at 10 minutes on 2026-12-26).
+
+The same job then runs `make e2e-machines EDGE=1`: an edge machine with a relay (`L5-002` §11). It wasn't in CI until 2026-12-26, and a slow relay and a flaky check went unnoticed.
 
 ## 6 · Dependency updates (Dependabot)
 
@@ -105,6 +108,8 @@ The Engine E2E job opens `/dev/kvm` to the runner's user with a udev rule, insta
 - **Version updates** follow `.github/dependabot.yml`: once a month, one grouped PR each for Go modules (`go.mod`), the pnpm workspace (`console`, `packages/*`), GitHub Actions and the `Dockerfile` base image, all into `develop`. Titles are `chore(deps): …`, which the PR Metadata check accepts. Dependabot PRs skip the `## Docs update` block (`L0-005` §2).
 - An update PR runs every required check, as any PR does, and is merged only when they pass. One that breaks a test is fixed in its own PR or closed. Dependabot doesn't retry a version that was closed.
 - Not covered: the images EnclaveStack runs for users (PostgreSQL, Redis, MinIO and the rest) are pinned in Go code, and pinned by digest where ADR-013 says so. They are upgraded by hand, with their own tests.
+- **The Go version is part of what we ship.** CI and the Release workflow build with the `toolchain` line in `go.mod`; the `go` line above it is only the oldest version that can build the source. Dependabot raises no alert for Go's own standard library, so before a release set `toolchain` to the newest patch of that Go version ([go.dev/dl](https://go.dev/dl/)) and run `GOTOOLCHAIN=<that version> go run golang.org/x/vuln/cmd/govulncheck@latest ./...`. It lists the vulnerabilities that EnclaveStack's code can reach, and must find none.
+- **Known and left open:** the alerts for `github.com/docker/docker`. They are bugs in the Docker engine, and that module has no fixed version. EnclaveStack uses only its client, and `govulncheck` finds no call into the affected code. Users get those fixes by updating Docker itself.
 
 ## Version history
 
@@ -121,3 +126,6 @@ The Engine E2E job opens `/dev/kvm` to the runner's user with a udev rule, insta
 | v9 | 2026-10-25 | Soupler | §3 rewritten as built (ADR-054): `release.yml` on a `v*` tag, `make release`, keyless signing, GHCR image, Homebrew tap; one-time set-up, checking a download, a bad release (issue #3) |
 | v10 | 2026-10-27 | Soupler | §6 dependency updates: security updates on, monthly grouped version updates into `develop` (`.github/dependabot.yml`) |
 | v11 | 2026-10-27 | Soupler | §6: security PRs follow the default branch, which must be `develop`; #10 – #12 closed and made into `develop` |
+| v12 | 2026-12-26 | Soupler | §2, §5: the edge machine e2e runs in CI |
+| v13 | 2026-12-26 | Soupler | Go Tests and `make test` allow 25 minutes per package |
+| v14 | 2026-12-27 | Soupler | §6: the Go version of releases is the `toolchain` line in `go.mod`; scan with `govulncheck` before a release |

@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -350,5 +351,31 @@ func TestSignAgentRefusesBadRequests(t *testing.T) {
 	got, s, _ := CertificateExpiry(cert)
 	if s != serial || !got.Equal(notAfter.Truncate(time.Second)) && got.Sub(notAfter) > time.Second {
 		t.Errorf("expiry %v serial %s", got, s)
+	}
+}
+
+func TestCopiesCrossWithTheirParts(t *testing.T) {
+	p, ctx := newPair(t, "mch_one"), context.Background()
+	db := &domain.Resource{ID: domain.NewResourceID(api.KindDatabase), Project: api.DefaultProject, Kind: api.KindDatabase, Name: "orders", Generation: 1}
+	in := engine.EnsureInput{Resource: db, Spec: api.DatabaseSpec{Engine: "postgres", Version: "16"}, Password: "pw"}
+	if _, err := p.remote.Ensure(ctx, in, &rec{}); err != nil {
+		t.Fatal(err)
+	}
+	p.drv.SetData(db.ID, "users=3\naudit=9")
+	want, _ := p.drv.Contents(ctx, in)
+	got, err := p.remote.Contents(ctx, in)
+	if err != nil || len(got) != 2 || !slices.Equal(got, want) {
+		t.Fatalf("contents %v, want %v: %v", got, want, err)
+	}
+	var dump bytes.Buffer
+	parts, err := p.remote.DumpMasked(ctx, in, api.CopyRules{LeaveOut: []string{"audit"}}, &dump)
+	if err != nil || len(parts) == 0 || strings.Contains(dump.String(), "audit=9") {
+		t.Fatalf("masked %v %q %v", parts, dump.String(), err)
+	}
+	if _, err := p.remote.DumpMasked(ctx, in, api.CopyRules{LeaveOut: []string{"nope"}}, &bytes.Buffer{}); !engine.IsPermanent(err) {
+		t.Errorf("a table that isn't there: %v", err)
+	}
+	if err := p.remote.Empty(ctx, in); err != nil || p.drv.Data(db.ID) != "" {
+		t.Errorf("empty: %q %v", p.drv.Data(db.ID), err)
 	}
 }

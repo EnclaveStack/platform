@@ -6,9 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -485,30 +483,7 @@ func (a *app) runAgent(cmd *cobra.Command, f agentRunFlags) error {
 
 // installAgentService writes the agent's service and starts it (MCH-12).
 func (a *app) installAgentService(id agent.Identity) error {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return err
-	}
-	exe, err := os.Executable()
-	if err != nil {
-		return err
-	}
-	u, err := agent.Unit(runtime.GOOS, home, agent.StableExecutable(exe), id.Dir())
-	if err != nil {
-		return err
-	}
-	if err := os.MkdirAll(filepath.Dir(u.Path), 0o755); err != nil {
-		return err
-	}
-	if err := os.WriteFile(u.Path, []byte(u.Content), 0o644); err != nil {
-		return err
-	}
-	out, err := exec.Command(u.Enable[0], u.Enable[1:]...).CombinedOutput()
-	if err != nil {
-		return fmt.Errorf("wrote %s, but `%s` failed: %v: %s", u.Path, strings.Join(u.Enable, " "), err, strings.TrimSpace(string(out)))
-	}
-	fmt.Fprintf(a.io.Out, "Installed the agent as a service (%s); it starts now and with the computer.\n", u.Path)
-	return nil
+	return a.installService(agent.Service{Name: "agent", Args: []string{"agent", "run", "--state-dir", id.Dir()}, Log: filepath.Join(id.Dir(), "agent.log")})
 }
 
 // manyMachines reports whether this EnclaveStack has more than one machine: only then do lists show where

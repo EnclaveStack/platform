@@ -36,6 +36,7 @@ type Object struct {
 	Key      string
 	Size     int64
 	SHA256   string
+	ETag     string // the store's own mark of the contents; listings have it
 	Modified time.Time
 }
 
@@ -88,6 +89,11 @@ type Opener interface {
 	Open(ctx context.Context, t Target) (Store, error)
 }
 
+// Refused is a destination that answered and won't let the caller in: trying again can't help.
+type Refused struct{ msg string }
+
+func (e *Refused) Error() string { return e.msg }
+
 // ErrNotFound means the object doesn't exist.
 var ErrNotFound = errors.New("the backup object doesn't exist")
 
@@ -101,7 +107,7 @@ func Key(prefix, source string, at time.Time, runID, ext string) string {
 const keyTime = "20060102T150405.000Z"
 
 // ours matches the base names Key produces, so retention never touches anyone else's objects.
-var ours = regexp.MustCompile(`^(\d{8}T\d{6}\.\d{3}Z)-(run_[a-z2-7]{16})\.(pgdump|rdb|sql|archive\.gz|zip)$`)
+var ours = regexp.MustCompile(`^(\d{8}T\d{6}\.\d{3}Z)-(run_[a-z2-7]{16})\.(pgdump|rdb|sql|archive\.gz|zip|tar\.gz)(\.age)?$`)
 
 // RunIDOf returns the run ID in a key Key produced, or "".
 func RunIDOf(key string) string {

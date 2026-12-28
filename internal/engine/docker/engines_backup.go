@@ -43,12 +43,15 @@ func engineRestore(s api.DatabaseSpec, ident, password, run string) ([]string, [
 		return []string{"sh", "-c", `set -e; export MYSQL_PWD="$ES_PW"; ` +
 			`mysql -h 127.0.0.1 -u"$ES_USER" -e "DROP DATABASE IF EXISTS ` + "\\`$ES_DB\\`" + `; CREATE DATABASE ` + "\\`$ES_DB\\`" + `"; exec mysql -h 127.0.0.1 -u"$ES_USER" "$ES_DB"`}, env
 	case api.EngineMongoDB:
-		return []string{"sh", "-c", mongoTool("mongorestore"), "mongorestore", "--host=127.0.0.1", "--archive", "--gzip", "--drop", "--nsInclude=" + ident + ".*"}, env
+		return []string{"sh", "-c", mongoTool("mongorestore"), "mongorestore", "--host=127.0.0.1", "--archive", "--gzip", "--drop",
+			"--nsInclude=*", "--nsFrom=$db$.$col$", "--nsTo=" + ident + ".$col$"}, env // the dump holds one database, under the name of its source
 	case api.EngineClickHouse:
 		file := clickhouseBackupDir + run + ".zip"
 		return []string{"sh", "-c", `set -e; f="` + file + `"; mkdir -p "` + clickhouseBackupDir + `"; cat > "$f"; ` +
+			// The archive names its database in a file name, which a ZIP file keeps as plain text.
+			`from=$(grep -aoE 'metadata/[A-Za-z0-9_]+\.sql' "$f" | head -n 1 | sed 's|metadata/||; s|\.sql$||'); [ -n "$from" ] || { echo "the backup names no database" >&2; exit 1; }; ` +
 			`clickhouse-client --host 127.0.0.1 --query "DROP DATABASE IF EXISTS $ES_DB SYNC"; ` +
-			`clickhouse-client --host 127.0.0.1 --query "RESTORE DATABASE $ES_DB FROM File('$f')" >/dev/null; rm -f "$f"`}, env
+			`clickhouse-client --host 127.0.0.1 --query "RESTORE DATABASE $from AS $ES_DB FROM File('$f')" >/dev/null; rm -f "$f"`}, env
 	}
 	return nil, nil
 }

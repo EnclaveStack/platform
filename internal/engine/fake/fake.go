@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net/netip"
 	"slices"
 	"strconv"
 	"strings"
@@ -17,6 +18,7 @@ import (
 	"github.com/enclavestack/platform/internal/domain"
 	"github.com/enclavestack/platform/internal/engine"
 	"github.com/enclavestack/platform/internal/lb"
+	"github.com/enclavestack/platform/internal/registry"
 	"github.com/enclavestack/platform/pkg/api"
 )
 
@@ -83,10 +85,12 @@ type Driver struct {
 	jobs            map[string]*fakeRun
 	jobStarts       map[string]int // survives a finished run, so a second start shows
 	data            map[string]string
-	images          map[string]string            // built image tag → resource ID
-	jobImages       map[string]string            // run ID → the image it started with
-	jobRuns         map[string]engine.JobRun     // run ID → what it started with, kept after it ends
-	appEnv          map[string]map[string]string // app ID → the environment its last ensure gave
+	failRestores    map[string]int                   // see FailRestores
+	images          map[string]string                // built image tag → resource ID
+	jobImages       map[string]string                // run ID → the image it started with
+	jobRuns         map[string]engine.JobRun         // run ID → what it started with, kept after it ends
+	appEnv          map[string]map[string]string     // app ID → the environment its last ensure gave
+	appRegistry     map[string]*registry.Credentials // app ID → what its last ensure would pull with
 	builds          int
 	networks        map[string]*network // engine network name → network
 	rules           map[string]*fakeRules
@@ -96,6 +100,10 @@ type Driver struct {
 	lbUnhealthy     map[string]int
 	// volumes are filesystem volumes by engine volume name: file path → contents (ADR-027).
 	volumes map[string]map[string]string
+	// lost are the resources whose data volume was removed outside EnclaveStack (ADR-071); buckets share one.
+	lost map[string]bool
+	// takenRanges are used by something outside EnclaveStack.
+	takenRanges []netip.Prefix
 	// mounts are the mounts each app or run was last given.
 	mounts map[string][]engine.Mount
 	// links are each VM link's host ports (frame, SSH), kept across recreation.
@@ -175,6 +183,45 @@ func (d *Driver) KillBucket(name string) {
 	delete(d.buckets, name)
 }
 
+// lostKey is what holds a resource's data: every bucket is in one volume.
+func lostKey(r *domain.Resource) string {
+	if r.Kind == api.KindBucket {
+		return "buckets"
+	}
+	return r.ID
+}
+
+// LoseData simulates a resource's container and data volume removed outside EnclaveStack (ADR-071). For a
+// bucket, every bucket goes.
+func (d *Driver) LoseData(r *domain.Resource) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.lost == nil {
+		d.lost = map[string]bool{}
+	}
+	d.lost[lostKey(r)] = true
+	delete(d.runtimes, r.ID)
+	delete(d.data, r.ID)
+	if r.Kind == api.KindBucket {
+		clear(d.buckets)
+	}
+}
+
+// dataThere refuses a resource whose data is lost, unless it may start without.
+func (d *Driver) dataThere(in engine.EnsureInput) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	had := in.HasData
+	if in.Resource.Kind == api.KindBucket {
+		had = in.ObjectStore.HasData
+	}
+	if d.lost[lostKey(in.Resource)] && had {
+		return engine.DataGone(in.Resource)
+	}
+	delete(d.lost, lostKey(in.Resource))
+	return nil
+}
+
 // EnsureCalls returns how many times Ensure ran for a resource name.
 func (d *Driver) EnsureCalls(name string) int {
 	d.mu.Lock()
@@ -243,6 +290,9 @@ func (d *Driver) Ensure(ctx context.Context, in engine.EnsureInput, report engin
 	}
 	if r.Kind == api.KindApp {
 		return d.ensureApp(ctx, in, f, report)
+	}
+	if err := d.dataThere(in); err != nil {
+		return nil, err
 	}
 	steps := domain.StepNames[r.Kind]
 	for i, step := range steps {
@@ -331,6 +381,10 @@ func (d *Driver) ensureApp(ctx context.Context, in engine.EnsureInput, f *Fault,
 		d.appEnv = map[string]map[string]string{}
 	}
 	d.appEnv[r.ID] = maps.Clone(in.Env)
+	if d.appRegistry == nil {
+		d.appRegistry = map[string]*registry.Credentials{}
+	}
+	d.appRegistry[r.ID] = in.Registry
 	cur := d.runtimes[r.ID]
 	_, built := d.images[spec.Image]
 	d.mu.Unlock()
@@ -338,6 +392,15 @@ func (d *Driver) ensureApp(ctx context.Context, in engine.EnsureInput, f *Fault,
 		return nil, engine.Permanent(fmt.Errorf("the built image %s is gone; redeploy to build it again", spec.Image))
 	}
 	if cur != nil && cur.generation == r.Generation && !in.Recreate {
+		if f != nil && f.Permanent && !cur.running { // starting it again checks its health, as Docker's driver does
+			return nil, engine.Permanent(errors.New(f.Message))
+		}
+		if f != nil && f.TransientFailures > 0 && !cur.running {
+			d.mu.Lock()
+			f.TransientFailures--
+			d.mu.Unlock()
+			return nil, errors.New("engine busy (injected transient fault)")
+		}
 		for _, step := range domain.StepNames[r.Kind] {
 			report.Step(step, api.StepDone)
 		}
@@ -383,6 +446,21 @@ func (d *Driver) ensureApp(ctx context.Context, in engine.EnsureInput, f *Fault,
 				return nil, errors.New("engine busy (injected transient fault)")
 			}
 			d.mu.Unlock()
+		}
+		if b := spec.BeforeDeploy; step == "start" && b != nil {
+			engine.Event(report, "before_deploy_started", "The before-deploy command started.")
+			// As jobs here: "exit N" in the command is its exit code.
+			if m := exitArg.FindStringSubmatch(strings.Join(b.Command, " ")); m != nil && m[1] != "0" {
+				report.Step(step, api.StepFailed)
+				msg := fmt.Sprintf("The before-deploy command exited with code %s.", m[1])
+				engine.Event(report, "before_deploy_failed", msg)
+				state := " The app is not running."
+				if cur != nil {
+					state = fmt.Sprintf(" Revision %d is still serving.", cur.revision)
+				}
+				return nil, engine.Permanent(errors.New(msg + " Last output: (no output)." + state))
+			}
+			engine.Event(report, "before_deploy_succeeded", "The before-deploy command succeeded.")
 		}
 		if step == "start" {
 			engine.Event(report, "revision_started", fmt.Sprintf("Revision %d started.", next))
@@ -648,4 +726,11 @@ func (d *Driver) EnvOf(resourceID string) map[string]string {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	return maps.Clone(d.appEnv[resourceID])
+}
+
+// AppRegistry returns the image credentials an app's last ensure had (tests).
+func (d *Driver) AppRegistry(resourceID string) *registry.Credentials {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.appRegistry[resourceID]
 }

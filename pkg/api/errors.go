@@ -24,6 +24,7 @@ const (
 	CodeResourceInUse        ErrorCode = "RESOURCE_IN_USE"
 	CodeVolumeAttached       ErrorCode = "VOLUME_ATTACHED"
 	CodeResourceBusy         ErrorCode = "RESOURCE_BUSY"
+	CodeProjectLive          ErrorCode = "PROJECT_LIVE"
 	CodeActionNotSupported   ErrorCode = "ACTION_NOT_SUPPORTED"
 	CodeSetupComplete        ErrorCode = "SETUP_COMPLETE"
 	CodeSetupRequired        ErrorCode = "SETUP_REQUIRED"
@@ -72,6 +73,7 @@ var ErrorCodes = map[ErrorCode]int{
 	CodeResourceInUse:        http.StatusConflict,
 	CodeVolumeAttached:       http.StatusConflict,
 	CodeResourceBusy:         http.StatusConflict,
+	CodeProjectLive:          http.StatusConflict,
 	CodeActionNotSupported:   http.StatusConflict,
 	CodeSetupComplete:        http.StatusConflict,
 	CodeSetupRequired:        http.StatusConflict,

@@ -166,8 +166,17 @@ func (r *Reconciler) ensureRecord(ctx context.Context, res *domain.Resource, rep
 		return nil, dnsError(err)
 	}
 	owned := res.Outputs[OutputOwned] == true
+	if held, err := r.heldElsewhere(ctx, res, cur); err != nil {
+		return nil, err
+	} else if held {
+		if res.Outputs[OutputDNSHeld] != true {
+			r.event(ctx, res, "record_held", fmt.Sprintf("%s is held by another environment, and moves here when this project is the live one.", fqdn))
+		}
+		report.Step("record", api.StepDone)
+		return engine.Outputs{"fqdn": fqdn, "values": strings.Join(want, ","), OutputDNSHeld: true}, nil
+	}
 	switch {
-	case cur == nil:
+	case cur == nil, othersRecord(res, cur): // the live project takes the name over
 	case owned || cur.Owner == res.ID || dns.SameValues(spec.Type, cur.Values, want):
 		if dns.SameValues(spec.Type, cur.Values, want) && cur.TTL == spec.TTL && (cur.Owner == res.ID || owned) {
 			report.Step("record", api.StepDone)
@@ -202,7 +211,7 @@ func (r *Reconciler) deleteRecord(ctx context.Context, res *domain.Resource) err
 	if err != nil {
 		return err
 	}
-	return dnsError(p.Delete(ctx, api.RecordFQDN(spec.Name, zs.Zone), spec.Type))
+	return dnsError(deleteOwn(ctx, p, res, api.RecordFQDN(spec.Name, zs.Zone), spec.Type))
 }
 
 // checkRecords compares ready records with their provider at most every RecordCheckEvery and puts back
@@ -243,6 +252,9 @@ func (r *Reconciler) checkRecords(ctx context.Context, ready []*domain.Resource)
 		}
 		cur, err := p.Get(ctx, api.RecordFQDN(spec.Name, zs.Zone), spec.Type)
 		if err != nil || (cur != nil && dns.SameValues(spec.Type, cur.Values, want) && cur.TTL == spec.TTL) {
+			continue
+		}
+		if held, err := r.heldElsewhere(ctx, res, cur); err != nil || held {
 			continue
 		}
 		what := "was deleted"

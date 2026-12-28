@@ -332,7 +332,7 @@ func (c *Client) CreateProject(ctx context.Context, req api.CreateProject) (api.
 	return out, c.do(ctx, &request{method: http.MethodPost, path: "/api/v1/projects", body: req, idemKey: newIdempotencyKey()}, &out)
 }
 
-// UpdateProject changes a project's description.
+// UpdateProject changes the fields of a project that are set.
 func (c *Client) UpdateProject(ctx context.Context, name string, req api.UpdateProject) (api.Project, error) {
 	var out api.Project
 	return out, c.do(ctx, &request{method: http.MethodPatch, path: "/api/v1/projects/" + url.PathEscape(name), body: req}, &out)
@@ -662,6 +662,8 @@ func (c *Client) WaitReady(ctx context.Context, id string, poll time.Duration, p
 		last = r
 		switch {
 		case r.Status.Phase == api.PhaseReady && r.Status.ObservedGeneration >= r.Generation:
+			return r, nil
+		case r.Status.Phase == api.PhaseStopped: // its project is off: the change waits until it is on
 			return r, nil
 		case r.Status.Phase == api.PhaseFailed:
 			return r, &FailedError{Resource: r}

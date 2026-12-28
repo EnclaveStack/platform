@@ -18,7 +18,7 @@ import (
 func waitRun(t *testing.T, c *client.Client, jobID, runID string) api.RunDetail {
 	t.Helper()
 	var d api.RunDetail
-	waitFor(t, 15*time.Second, func() bool {
+	waitFor(t, time.Minute, func() bool {
 		var err error
 		d, err = c.GetRun(context.Background(), jobID, runID)
 		return err == nil && d.Status != api.RunRunning

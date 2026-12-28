@@ -368,6 +368,27 @@ func (s *Server) driverCalls() map[string]handler {
 			}
 			return d.Restore(ctx, in, src)
 		}),
+		"Contents": unary(func(ctx context.Context, a wireInput) ([]api.CopyPart, error) {
+			in, err := a.input()
+			if err != nil {
+				return nil, err
+			}
+			return d.Contents(ctx, in)
+		}),
+		"DumpMasked": writeTo(func(ctx context.Context, a maskedArgs, w io.Writer) (any, error) {
+			in, err := a.In.input()
+			if err != nil {
+				return nil, err
+			}
+			return d.DumpMasked(ctx, in, a.Rules, w)
+		}),
+		"Empty": unary(func(ctx context.Context, a wireInput) (none, error) {
+			in, err := a.input()
+			if err != nil {
+				return none{}, err
+			}
+			return done(d.Empty(ctx, in))
+		}),
 		"EnsureVolume": unary(func(ctx context.Context, a resourceArgs) (none, error) { return done(d.EnsureVolume(ctx, a.R)) }),
 		"DeleteVMLink": unary(func(ctx context.Context, a resourceArgs) (none, error) { return done(d.DeleteVMLink(ctx, a.R)) }),
 		"VolumeUsage":  unary(func(ctx context.Context, a resourceArgs) (int64, error) { return d.VolumeUsage(ctx, a.R) }),

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 
 	"github.com/hashicorp/terraform-plugin-framework-timeouts/resource/timeouts"
+	"github.com/hashicorp/terraform-plugin-framework-validators/boolvalidator"
 	"github.com/hashicorp/terraform-plugin-framework-validators/int64validator"
 	"github.com/hashicorp/terraform-plugin-framework-validators/resourcevalidator"
 	"github.com/hashicorp/terraform-plugin-framework/path"
@@ -36,6 +37,7 @@ type sourceModel struct {
 	Database types.String `tfsdk:"database"`
 	Cache    types.String `tfsdk:"cache"`
 	Volume   types.String `tfsdk:"volume"`
+	Control  types.Bool   `tfsdk:"control_plane"`
 }
 
 type backupModel struct {
@@ -51,6 +53,7 @@ type backupModel struct {
 	Keep          types.Int64    `tfsdk:"keep"`
 	KeepDays      types.Int64    `tfsdk:"keep_days"`
 	Timeout       types.Int64    `tfsdk:"timeout_seconds"`
+	Encryption    types.String   `tfsdk:"encryption_secret"`
 	NextRunAt     types.String   `tfsdk:"next_run_at"`
 	LastRunStatus types.String   `tfsdk:"last_run_status"`
 	LastSuccessAt types.String   `tfsdk:"last_success_at"`
@@ -71,24 +74,26 @@ func (r *backupResource) Configure(_ context.Context, req resource.ConfigureRequ
 
 func (r *backupResource) ConfigValidators(context.Context) []resource.ConfigValidator {
 	return []resource.ConfigValidator{
-		resourcevalidator.ExactlyOneOf(path.MatchRoot("source").AtName("database"), path.MatchRoot("source").AtName("cache"), path.MatchRoot("source").AtName("volume")),
+		resourcevalidator.ExactlyOneOf(path.MatchRoot("source").AtName("database"), path.MatchRoot("source").AtName("cache"), path.MatchRoot("source").AtName("volume"), path.MatchRoot("source").AtName("control_plane")),
 		resourcevalidator.ExactlyOneOf(path.MatchRoot("bucket"), path.MatchRoot("s3")),
 	}
 }
 
 func (r *backupResource) Schema(ctx context.Context, _ resource.SchemaRequest, resp *resource.SchemaResponse) {
 	resp.Schema = schema.Schema{
-		Description: "Scheduled backups of a database, cache or filesystem volume to a bucket or external S3. Run history and restores are not part of state; use the CLI or console.",
+		Description: "Scheduled backups of a database, cache, filesystem volume or EnclaveStack's own control plane to a bucket or external S3. Run history and restores are not part of state; use the CLI or console.",
 		Attributes: map[string]schema.Attribute{
 			"id":      idAttr(),
 			"name":    nameAttr("backup"),
 			"project": projectAttr(),
 			"source": schema.SingleNestedAttribute{Required: true, PlanModifiers: []planmodifier.Object{objectplanmodifier.RequiresReplace()},
-				Description: "What to back up: { database = … }, { cache = … } or { volume = … }. Changing it replaces the backup.",
+				Description: "What to back up: { database = … }, { cache = … }, { volume = … } or { control_plane = true }. Changing it replaces the backup.",
 				Attributes: map[string]schema.Attribute{
-					"database": schema.StringAttribute{Optional: true, Description: "A database. Exactly one of database, cache or volume."},
-					"cache":    schema.StringAttribute{Optional: true, Description: "A cache. Exactly one of database, cache or volume."},
-					"volume":   schema.StringAttribute{Optional: true, Description: "A filesystem volume (disks use snapshots). Exactly one of database, cache or volume."},
+					"database": schema.StringAttribute{Optional: true, Description: "A database. Exactly one of database, cache, volume or control_plane."},
+					"cache":    schema.StringAttribute{Optional: true, Description: "A cache. Exactly one of database, cache, volume or control_plane."},
+					"volume":   schema.StringAttribute{Optional: true, Description: "A filesystem volume (disks use snapshots). Exactly one of database, cache, volume or control_plane."},
+					"control_plane": schema.BoolAttribute{Optional: true, Description: "true: EnclaveStack's own database and master key, always encrypted (set encryption_secret). Needs a token of a machine admin. Exactly one of database, cache, volume or control_plane.",
+						Validators: []validator.Bool{boolvalidator.Equals(true)}},
 				}},
 			"bucket": schema.StringAttribute{Optional: true, Description: "Store backups in this EnclaveStack bucket. Exactly one of bucket or s3."},
 			"s3": schema.SingleNestedAttribute{Optional: true, Description: "Store backups in external S3. Exactly one of bucket or s3.",
@@ -110,19 +115,20 @@ func (r *backupResource) Schema(ctx context.Context, _ resource.SchemaRequest, r
 				Validators:  []validator.Int64{int64validator.Between(0, api.BackupKeepDaysMax)}},
 			"timeout_seconds": schema.Int64Attribute{Optional: true, Computed: true, Default: int64default.StaticInt64(api.BackupTimeoutDefault),
 				Description: "Stop a backup after this many seconds (60–86400).", Validators: []validator.Int64{int64validator.Between(api.BackupTimeoutMin, api.BackupTimeoutMax)}},
-			"next_run_at":     schema.StringAttribute{Computed: true, Description: "When the next backup is due (RFC 3339)."},
-			"last_run_status": schema.StringAttribute{Computed: true, Description: "succeeded, failed, timed_out or skipped."},
-			"last_success_at": schema.StringAttribute{Computed: true, Description: "When the last backup succeeded (RFC 3339)."},
-			"timeouts":        timeoutsAttr(ctx),
+			"encryption_secret": schema.StringAttribute{Optional: true, Description: "Secret holding a passphrase of 12 characters or more that backups are encrypted with (age format). Required with control_plane."},
+			"next_run_at":       schema.StringAttribute{Computed: true, Description: "When the next backup is due (RFC 3339)."},
+			"last_run_status":   schema.StringAttribute{Computed: true, Description: "succeeded, failed, timed_out or skipped."},
+			"last_success_at":   schema.StringAttribute{Computed: true, Description: "When the last backup succeeded (RFC 3339)."},
+			"timeouts":          timeoutsAttr(ctx),
 		},
 	}
 }
 
 func (m *backupModel) spec() api.BackupSpec {
 	s := api.BackupSpec{Destination: m.destination(), Prefix: m.Prefix.ValueString(), Schedule: m.Schedule.ValueString(), TimeZone: m.TimeZone.ValueString(),
-		Keep: int(m.Keep.ValueInt64()), KeepDays: int(m.KeepDays.ValueInt64()), TimeoutSeconds: int(m.Timeout.ValueInt64())}
+		Keep: int(m.Keep.ValueInt64()), KeepDays: int(m.KeepDays.ValueInt64()), TimeoutSeconds: int(m.Timeout.ValueInt64()), EncryptionSecret: m.Encryption.ValueString()}
 	if m.Source != nil {
-		s.Source = api.BackupSource{Database: m.Source.Database.ValueString(), Cache: m.Source.Cache.ValueString(), Volume: m.Source.Volume.ValueString()}
+		s.Source = api.BackupSource{Database: m.Source.Database.ValueString(), Cache: m.Source.Cache.ValueString(), Volume: m.Source.Volume.ValueString(), ControlPlane: m.Source.Control.ValueBool()}
 	}
 	return s
 }
@@ -141,6 +147,10 @@ func (m *backupModel) fill(r api.Resource) {
 	_ = json.Unmarshal(r.Spec, &s)
 	m.ID, m.Name = types.StringValue(r.ID), types.StringValue(r.Name)
 	m.Source = &sourceModel{Database: strOrNull(s.Source.Database), Cache: strOrNull(s.Source.Cache), Volume: strOrNull(s.Source.Volume)}
+	if s.Source.ControlPlane {
+		m.Source.Control = types.BoolValue(true)
+	}
+	m.Encryption = strOrNull(s.EncryptionSecret)
 	m.Bucket, m.S3 = strOrNull(s.Destination.Bucket), nil
 	if d := s.Destination.S3; d != nil {
 		m.S3 = &s3Model{Endpoint: types.StringValue(d.Endpoint), Region: strOrNull(d.Region), Bucket: types.StringValue(d.Bucket),
@@ -200,7 +210,7 @@ func (r *backupResource) Update(ctx context.Context, req resource.UpdateRequest,
 	// Everything but the source, which can't change (a source change replaces the resource).
 	s := plan.spec()
 	patch := map[string]any{"destination": s.Destination, "prefix": s.Prefix, "schedule": s.Schedule, "timeZone": nilIfEmptyString(s.TimeZone),
-		"keep": s.Keep, "keepDays": s.KeepDays, "timeoutSeconds": s.TimeoutSeconds}
+		"keep": s.Keep, "keepDays": s.KeepDays, "timeoutSeconds": s.TimeoutSeconds, "encryptionSecret": nilIfEmptyString(s.EncryptionSecret)}
 	res, err := r.updateAndWait(ctx, state.ID.ValueString(), patch, timeout)
 	if err != nil {
 		resp.Diagnostics.Append(apiDiag("Update backup", err))

@@ -132,6 +132,9 @@ func (d *Driver) ConnectorState(ctx context.Context, c engine.Connector) (engine
 // fakeLogs is what the provider's agent prints once connected.
 func fakeLogs(k *connector) []string {
 	switch {
+	case strings.HasPrefix(k.cfg.Name, engine.RelayPrefix):
+		return []string{"[WARNING]  (8) : Server edge_http/edge is UP, reason: Layer4 check passed",
+			"[WARNING]  (8) : Server edge_https/edge is UP, reason: Layer4 check passed"}
 	case strings.Contains(k.cfg.Image, "cloudflared") && slices.Contains(k.cfg.Cmd, "--url"):
 		return []string{"INF Requesting new quick Tunnel on trycloudflare.com...",
 			fmt.Sprintf("INF |  https://fake-%s-%d.trycloudflare.com  |", strings.TrimPrefix(k.cfg.Name, engine.ConnectorPrefix), k.generation),

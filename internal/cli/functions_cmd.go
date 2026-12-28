@@ -16,6 +16,7 @@ import (
 // Functions (L2-016 CLI-59, ADR-055): an image started once per event.
 
 type functionFlags struct {
+	limits                limitFlags
 	image, schedule, zone string
 	queues, onBuckets     []string
 	timeout               time.Duration
@@ -24,17 +25,20 @@ type functionFlags struct {
 	buckets               []string
 	wait                  bool
 	place                 placementFlags
+	imageCreds            string
 }
 
 func (f *functionFlags) bind(cmd *cobra.Command) {
 	fl := cmd.Flags()
 	fl.StringVar(&f.image, "image", "", "container image started once per event, e.g. alpine:3.22")
+	bindImageCredentials(cmd, &f.imageCreds)
 	fl.StringVar(&f.schedule, "schedule", "", `run on a cron schedule: 5 fields ("*/5 * * * *") or @hourly, @daily, @weekly, @monthly`)
 	fl.StringVar(&f.zone, "time-zone", "", "IANA time zone for the schedule (default: the machine's)")
 	fl.StringArrayVar(&f.queues, "queue", nil, "run for each message of this queue (repeatable)")
 	fl.StringArrayVar(&f.onBuckets, "on-bucket", nil, "run for each new object in BUCKET or BUCKET/FOLDER/ (repeatable)")
 	fl.DurationVar(&f.timeout, "run-timeout", 0, fmt.Sprintf("stop a run after this long (%ds–%ds, default %ds)", api.FunctionTimeoutMin, api.FunctionTimeoutMax, api.FunctionTimeoutDefault))
 	fl.IntVar(&f.memory, "memory", 0, fmt.Sprintf("memory limit in MiB (default %d)", api.FunctionMemoryDefaultMiB))
+	f.limits.bind(cmd)
 	fl.IntVar(&f.concurrency, "concurrency", 0, fmt.Sprintf("runs at the same time (%d–%d, default %d)", api.FunctionConcurrencyMin, api.FunctionConcurrencyMax, api.FunctionConcurrencyDef))
 	fl.StringArrayVar(&f.env, "env", nil, "environment variable KEY=VALUE (repeatable)")
 	fl.StringArrayVar(&f.secretEnv, "secret-env", nil, "environment variable from a secret KEY=SECRET_NAME (repeatable)")
@@ -92,6 +96,9 @@ func (a *app) functionCmd() *cobra.Command {
 			if ch("image") {
 				patch["image"] = uf.image
 			}
+			if ch("image-credentials") {
+				patch["imageCredentialsSecret"] = orNil(uf.imageCreds)
+			}
 			if len(args) > 1 {
 				patch["command"] = args[1:]
 			}
@@ -101,6 +108,7 @@ func (a *app) functionCmd() *cobra.Command {
 			if ch("memory") {
 				patch["memoryMiB"] = uf.memory
 			}
+			uf.limits.patch(ch, patch)
 			if ch("concurrency") {
 				patch["concurrency"] = uf.concurrency
 			}
@@ -207,8 +215,9 @@ func (f *functionFlags) spec(command []string) (api.FunctionSpec, error) {
 	if err != nil {
 		return api.FunctionSpec{}, err
 	}
-	return api.FunctionSpec{Image: f.image, Command: command, Env: env, SecretEnv: senv, MemoryMiB: f.memory, TimeoutSeconds: int(f.timeout.Seconds()),
-		Concurrency: f.concurrency, Triggers: t, Network: f.place.network, Subnet: f.place.subnet, BucketAccess: buckets, Placed: f.place.placed()}, nil
+	return api.FunctionSpec{Image: f.image, Command: command, Env: env, SecretEnv: senv, MemoryMiB: f.memory, ContainerLimits: f.limits.limits(), TimeoutSeconds: int(f.timeout.Seconds()),
+		Concurrency: f.concurrency, Triggers: t, Network: f.place.network, Subnet: f.place.subnet, BucketAccess: buckets, Placed: f.place.placed(),
+		ImageCredentialsSecret: f.imageCreds}, nil
 }
 
 // Previews (L2-016 CLI-60, ADR-056): `enclave app preview create / ls / rm`.

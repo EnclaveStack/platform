@@ -32,7 +32,9 @@ import (
 const (
 	ConfigPath = "/etc/es-mesh/config.json"
 	KeyPath    = "/var/lib/es-mesh/private.key"
-	wgConfPath = "/run/es-mesh/wg.conf"
+	// Recent Ubuntu versions (seen on 26.04) let the wg program read its settings only here (AppArmor), also in a container
+	// that has no AppArmor profile of its own, as in Docker-in-Docker.
+	wgConfPath = "/etc/wireguard/es0.conf"
 	nftPath    = "/run/es-mesh/rules.nft"
 	Interface  = "es0"
 	MTU        = 1420
@@ -56,9 +58,11 @@ type Peer struct {
 	Reach   []string `json:"reach,omitempty"`
 }
 
-// Network is an EnclaveStack network this machine is on, by range; the helper finds its interface.
+// Network is an EnclaveStack network this machine is on, by range; the helper finds its interface and gives
+// it MAC, the address stand-ins send to.
 type Network struct {
 	CIDR string `json:"cidr"`
+	MAC  string `json:"mac,omitempty"`
 }
 
 // Status is what apply and status print: this machine's public key and the last handshake with each peer.
@@ -148,6 +152,9 @@ func apply() error {
 	}
 	ifaces, err := interfacesByNetwork(cfg.Networks)
 	if err != nil {
+		return err
+	}
+	if err := setMACs(cfg.Networks, ifaces); err != nil {
 		return err
 	}
 	conf, err := WireGuardConf(priv, cfg)
@@ -245,6 +252,32 @@ func interfacesByNetwork(nets []Network) (map[string]string, error) {
 		}
 	}
 	return out, nil
+}
+
+// setMACs gives each network's interface its fixed hardware address. Docker accepts one when a container
+// joins another network, but ignores it (seen on 29.5), and picks a new one when the container restarts.
+func setMACs(nets []Network, ifaces map[string]string) error {
+	for _, n := range nets {
+		dev := ifaces[n.CIDR]
+		if dev == "" || n.MAC == "" {
+			continue
+		}
+		want, err := net.ParseMAC(n.MAC)
+		if err != nil {
+			return fmt.Errorf("%q isn't a MAC address", n.MAC)
+		}
+		ifc, err := net.InterfaceByName(dev)
+		if err != nil {
+			return err
+		}
+		if ifc.HardwareAddr.String() == want.String() {
+			continue
+		}
+		if err := sh("ip", "link", "set", "dev", dev, "address", want.String()); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // WireGuardConf renders the tunnel's configuration for `wg syncconf`.

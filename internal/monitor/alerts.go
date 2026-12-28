@@ -125,6 +125,9 @@ func (m *Monitor) judge(ctx context.Context, a *domain.Resource, c api.AlertCond
 	if err != nil {
 		return verdict{}, err
 	}
+	if sub.Phase == api.PhaseStopped { // off on purpose, with its project: nothing to say about it
+		return verdict{key: sub.ID, ref: ref, state: api.AlertOK}, nil
+	}
 	switch c.Type {
 	case api.ConditionMetric:
 		v, err := m.judgeMetric(ctx, c, sub.ID, ref, now)

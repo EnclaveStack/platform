@@ -14,6 +14,7 @@ import { StatusBadge } from './StatusBadge';
 
 const RECORD_STATE: Record<string, string> = {
   created: 'Created', adopted: 'Already there', conflict: 'Different value — fix it at your DNS provider', manual: 'Point it yourself',
+  held: 'Another environment has this name; it moves here when this project is live',
 };
 
 /** One address with Copy and Open. */

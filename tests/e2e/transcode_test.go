@@ -55,7 +55,7 @@ func TestTranscoderLadderAndWebhookForReal(t *testing.T) {
 			cli(t, s, token, "", "delete", kr[0], kr[1], "--yes", "--wait", "--timeout", "3m")
 		}
 		_ = exec.Command("docker", "rm", "-f", "es-system-objectstore").Run()
-		_ = exec.Command("docker", "volume", "rm", "-f", "es-system-objectstore-data").Run()
+		_ = removeVolumes("es-system-objectstore-data")
 	})
 	mustCLI(t, s, token, "", "bucket", "create", media, "--wait", "--timeout", "5m")
 	mustCLI(t, s, token, "", "secret", "create", "e2e-hook-"+id, "--value", "s3cret")

@@ -113,12 +113,13 @@ func PlacementMemoryMiB(r *Resource) int {
 func Placed(k api.Kind) bool { return slices.Contains(api.PlacedKinds, k) }
 
 // ReservedByMachine sums what resources reserve on each machine (CP-16), in MiB, with the broker on the
-// main machine when any queue or topic exists. Resources being deleted and not yet placed reserve nothing.
+// main machine when any queue or topic exists. Resources being deleted, not yet placed, or stopped
+// with their project reserve nothing.
 func ReservedByMachine(all []*Resource, mainID string) map[string]int {
 	out := map[string]int{}
 	broker := false
 	for _, r := range all {
-		if r.Phase == api.PhaseDeleting {
+		if r.Phase == api.PhaseDeleting || r.Phase == api.PhaseStopped {
 			continue
 		}
 		broker = broker || UsesBroker(r.Kind)

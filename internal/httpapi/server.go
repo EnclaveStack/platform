@@ -143,6 +143,9 @@ func New(a *service.Auth, res *service.Resources, idem *service.Idempotency, rea
 	s.route(mux, "GET /api/v1/resources/{id}/objects/{key...}", editor, s.getObject)
 	s.route(mux, "DELETE /api/v1/resources/{id}/objects/{key...}", editor, s.deleteObject)
 	// v0.7 (L3-002 §10.4, §10.5).
+	s.route(mux, "POST /api/v1/resources/{id}/export", editor, s.exportData)
+	s.route(mux, "PUT /api/v1/resources/{id}/import", editor, s.importData)
+	s.route(mux, "POST /api/v1/resources/{id}/undo-copy", editor, s.undoCopy)
 	s.route(mux, "GET /api/v1/resources/{id}/metrics", viewer, s.resourceMetrics)
 	s.route(mux, "GET /api/v1/resources/{id}/incidents", viewer, s.incidents)
 	s.route(mux, "GET /api/v1/resources/{id}/notifications", viewer, s.notifications)

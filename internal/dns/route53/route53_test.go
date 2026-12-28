@@ -144,7 +144,7 @@ func TestRecordSetsLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	r, err := p.Get(ctx, "api.example.com", "A")
-	if err != nil || r == nil || !slices.Equal(r.Values, []string{"203.0.113.7", "203.0.113.8"}) || r.TTL != 300 || r.Owner != "" {
+	if err != nil || r == nil || !slices.Equal(r.Values, []string{"203.0.113.7", "203.0.113.8"}) || r.TTL != 300 || r.Owner != "rec_1" {
 		t.Fatalf("after upsert: %+v %v", r, err)
 	}
 	// TXT values are quoted on the wire and come back unquoted; wildcards are escaped by Route 53.
@@ -164,7 +164,7 @@ func TestRecordSetsLifecycle(t *testing.T) {
 	if err := p.Delete(ctx, "api.example.com", "A"); err != nil {
 		t.Errorf("deleting nothing: %v", err)
 	}
-	if !slices.Contains(f.changes, "DELETE api.example.com.|A") {
+	if _, left := f.sets["_enclave-a.api.example.com.|TXT"]; left || !slices.Contains(f.changes, "DELETE api.example.com.|A") {
 		t.Errorf("changes %v", f.changes)
 	}
 }

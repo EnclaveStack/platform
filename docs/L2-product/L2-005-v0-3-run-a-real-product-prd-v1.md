@@ -34,7 +34,7 @@ Engineering: `L3-002` v4, `L3-003` ADR-015 – ADR-019, `L3-004` DAR-008 – DAR
 
 > A developer has `api` (an app), `orders` (a database) and `sessions` (a cache) running on EnclaveStack v0.2. They want `api.example.com` to serve the app over HTTPS. Pushing a new image must not drop requests. The database must be backed up every night, both to the machine and to off-site S3. A cleanup command must run every hour. They want to do all of this from whichever surface they prefer, and have OpenTofu describe it all.
 
-Galiaraa's own needs map onto this one-to-one: the gateway on a domain, rolling deploys of services, RDS-style snapshots and scheduled workers.
+A real product's needs map onto this one-to-one: the gateway on a domain, rolling deploys of services, RDS-style snapshots and scheduled workers.
 
 ## 2 · New kinds and capabilities
 

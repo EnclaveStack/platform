@@ -10,7 +10,6 @@ import (
 
 	"github.com/docker/docker/api/types/container"
 	"github.com/docker/docker/api/types/network"
-	"github.com/docker/docker/api/types/volume"
 	"github.com/docker/go-connections/nat"
 
 	"github.com/enclavestack/platform/internal/engine"
@@ -93,6 +92,11 @@ func (d *Driver) EnsureConnector(ctx context.Context, c engine.Connector) (engin
 	if err := d.ensureImage(ctx, c.Image, false); err != nil {
 		return engine.ConnectorState{}, err
 	}
+	for _, p := range c.Publish {
+		if d.takenPort(ctx, p.HostIP, p.Host) != 0 {
+			return engine.ConnectorState{}, fmt.Errorf("port %d is already in use on this machine: free it, and it starts by itself", p.Host)
+		}
+	}
 	if err := d.createConnector(ctx, c); err != nil {
 		return engine.ConnectorState{}, err
 	}
@@ -143,11 +147,8 @@ func (d *Driver) createConnector(ctx context.Context, c engine.Connector) error 
 		volumes[c.StateVolume] = c.StatePath
 	}
 	for _, name := range sortedNames(volumes) {
-		vctx, cancel := context.WithTimeout(ctx, stepTimeout)
-		_, err := d.cli.VolumeCreate(vctx, volume.CreateOptions{Name: name, Labels: map[string]string{LabelManaged: "true", LabelResourceID: c.TunnelID}})
-		cancel()
-		if err != nil {
-			return d.classify(fmt.Errorf("create %s: %w", name, err))
+		if err := d.createVolume(ctx, name, map[string]string{LabelResourceID: c.TunnelID}); err != nil {
+			return err
 		}
 		host.Binds = append(host.Binds, name+":"+volumes[name])
 	}
@@ -207,11 +208,8 @@ func (d *Driver) RemoveConnector(ctx context.Context, c engine.Connector) error 
 		if v == "" {
 			continue
 		}
-		vctx, cancel := context.WithTimeout(ctx, stepTimeout)
-		err := d.cli.VolumeRemove(vctx, v, true)
-		cancel()
-		if err != nil && !isNotFound(err) {
-			return d.classify(fmt.Errorf("remove %s: %w", v, err))
+		if err := d.removeVolume(ctx, v); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -263,15 +261,15 @@ func (d *Driver) ConnectorFetch(ctx context.Context, c engine.Connector, port in
 	return []byte(res.Output), nil
 }
 
-// GateBindAddress implements engine.Driver. Docker Desktop forwards host.docker.internal to the Mac's
-// loopback, so loopback is enough; on Linux the containers reach the host at the default bridge's gateway,
+// GateBindAddress implements engine.Driver. Docker in a VM forwards host.docker.internal to this computer's
+// loopback (inVM), so loopback is enough; on Linux the containers reach the host at the default bridge's gateway,
 // which nothing outside the machine can reach (ADR-053).
 func (d *Driver) GateBindAddress(ctx context.Context) (string, error) {
 	info, err := d.cli.Info(ctx)
 	if err != nil {
 		return "", d.classify(fmt.Errorf("read the engine's facts: %w", err))
 	}
-	if strings.Contains(info.OperatingSystem, "Docker Desktop") {
+	if inVM(info.OperatingSystem) {
 		return "127.0.0.1", nil
 	}
 	n, err := d.cli.NetworkInspect(ctx, "bridge", network.InspectOptions{})

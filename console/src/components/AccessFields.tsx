@@ -2,7 +2,7 @@ import { Button, Card, FieldError, FieldHint, Fieldset, FormRow, Icons, IconButt
 import { Link } from 'react-router';
 import { useApi } from '../api/context';
 import { RULES } from '../api/generated';
-import type { AppSpec, BucketAccessLevel, BucketGrant, JobSpec, Resource } from '../api/types';
+import type { AppSpec, BucketAccessLevel, BucketGrant, BucketSpec, JobSpec, Resource } from '../api/types';
 import { useLoad } from '../lib/useLoad';
 
 // Bucket access of apps and jobs (L2-011 CON-70): which buckets they reach with keys of their own, and how.
@@ -23,8 +23,8 @@ export const ACCESS_LABEL: Record<BucketAccessLevel, string> = { read: 'Read', r
 export const ACCESS_VARIABLES = RULES.bucketAccessEnv.join(', ');
 
 /** Bucket rows of an app or a job from an image: a bucket of the project and a level. */
-export function BucketAccessEditor({ rows, onChange, buckets, errors }: {
-  rows: GrantRow[]; onChange: (rows: GrantRow[]) => void; buckets: string[]; errors: Record<string, string>;
+export function BucketAccessEditor({ rows, onChange, buckets, outside, errors }: {
+  rows: GrantRow[]; onChange: (rows: GrantRow[]) => void; buckets: string[]; /** Those outside EnclaveStack, whose keys it can't limit (EXB-02). */ outside: string[]; errors: Record<string, string>;
 }) {
   const update = (i: number, patch: Partial<GrantRow>) => onChange(rows.map((r, j) => (j === i ? { ...r, ...patch } : r)));
   return (
@@ -39,14 +39,14 @@ export function BucketAccessEditor({ rows, onChange, buckets, errors }: {
         const err = errors[`${f}.bucket`] ?? errors[`${f}.access`];
         return (
           <FormRow key={i}>
-            <Select aria-label={`Bucket ${i + 1}`} value={row.bucket} onChange={(e) => update(i, { bucket: e.target.value })}>
+            <Select aria-label={`Bucket ${i + 1}`} value={row.bucket} onChange={(e) => update(i, { bucket: e.target.value, ...(outside.includes(e.target.value) ? { access: 'readwrite' as const } : {}) })}>
               <option value="">Choose a bucket…</option>
               {buckets.map((b) => (
                 <option key={b} value={b}>{b}</option>
               ))}
             </Select>
             <Select aria-label={`Bucket ${i + 1} access`} value={row.access} onChange={(e) => update(i, { access: e.target.value as BucketAccessLevel })}>
-              {RULES.bucketAccessLevels.map((l) => (
+              {RULES.bucketAccessLevels.filter((l) => l === 'readwrite' || !outside.includes(row.bucket)).map((l) => (
                 <option key={l} value={l}>{ACCESS_LABEL[l]}</option>
               ))}
             </Select>
@@ -55,6 +55,9 @@ export function BucketAccessEditor({ rows, onChange, buckets, errors }: {
           </FormRow>
         );
       })}
+      {rows.some((r) => outside.includes(r.bucket)) && (
+        <FieldHint>A bucket outside EnclaveStack comes with the keys in its secret. What they allow is set where the bucket lives.</FieldHint>
+      )}
       {errors['spec.bucketAccess'] && <FieldError>{errors['spec.bucketAccess']}</FieldError>}
       {buckets.length > 0 && rows.length < RULES.bucketAccessMax && (
         <div>
@@ -76,6 +79,7 @@ export function BucketAccessCard({ r }: { r: Resource }) {
     (secretName ? (await api.listResources('secret', r.project)).find((s) => s.name === secretName) ?? null : null));
   // Keyed by the grants, so a change of access loads the buckets it names.
   const buckets = useLoad(`bucket-ids:${r.project}:${grants.map((g) => g.bucket).join(',')}`, () => (grants.length ? api.listResources('bucket', r.project) : Promise.resolve([])));
+  const outside = (buckets.data ?? []).some((b) => grants.some((g) => g.bucket === b.name) && (b.spec as BucketSpec).external);
   if (!grants.length && !viaApp) return null;
   return (
     <Card as="section" title="Bucket access">
@@ -96,7 +100,7 @@ export function BucketAccessCard({ r }: { r: Resource }) {
           </Rows>
           <Text size="sm" tone="muted">
             Its keys are in the secret {secret.data ? <Link to={`/secrets/${secret.data.id}`}>{secretName}</Link> : (secretName ?? 'made when it is next ready')}.
-            Its containers get them as <Text mono size="sm">{ACCESS_VARIABLES}</Text>. It reaches no other bucket.
+            Its containers get them as <Text mono size="sm">{ACCESS_VARIABLES}</Text>. {outside ? 'What they allow is set where the buckets live.' : 'It reaches no other bucket.'}
           </Text>
         </Stack>
       )}

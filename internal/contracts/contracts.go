@@ -66,7 +66,7 @@ func TypeScript() string {
 	w("export const ID_PREFIX: Record<Kind, string> = %s;\n", q(prefixes))
 	w("export const STEP_NAMES: Record<Kind, readonly string[]> = %s;\n\n", q(steps))
 
-	w("export const ACTIONS = %s as const;\n", q([]string{api.ActionRestart, api.ActionRedeploy, api.ActionReconcile, api.ActionRun, api.ActionRestore, api.ActionStart, api.ActionStop, api.ActionPurge, api.ActionTest, api.ActionRefresh}))
+	w("export const ACTIONS = %s as const;\n", q([]string{api.ActionRestart, api.ActionRedeploy, api.ActionReconcile, api.ActionRun, api.ActionRestore, api.ActionStart, api.ActionStop, api.ActionPurge, api.ActionTest, api.ActionRefresh, api.ActionStartEmpty}))
 	w("export const HEADERS = { requestId: %s, idempotencyKey: %s, csrf: %s, objectTagPrefix: %s } as const;\n\n", q(api.HeaderRequestID), q(api.HeaderIdempotencyKey), q(api.HeaderCSRF), q(api.ObjectTagHeaderPrefix))
 
 	w("/** Validation rules (L3-002 §4) — the same numbers and patterns the server enforces. */\n")
@@ -76,6 +76,7 @@ func TypeScript() string {
 	w("  envKeyPattern: %s,\n  envMaxEntries: %d,\n  envValueMax: %d,\n", q(api.EnvKeyPatternSource), api.EnvMaxEntries, api.EnvValueMaxLen)
 	w("  commandMaxItems: %d,\n  commandItemMax: %d,\n  portMin: %d,\n  portMax: %d,\n", api.CommandMaxItems, api.CommandItemMaxLen, api.PortMin, api.PortMax)
 	w("  appMemoryMin: %d,\n  appMemoryMax: %d,\n  appMemoryDefault: %d,\n", api.AppMemoryMinMiB, api.AppMemoryMaxMiB, api.AppMemoryDefaultMiB)
+	w("  cpusMin: %v,\n  cpusMax: %v,\n", api.CPUsMin, api.CPUsMax)
 	w("  cacheMemoryMin: %d,\n  cacheMemoryMax: %d,\n  cacheMemoryDefault: %d,\n", api.CacheMemoryMinMiB, api.CacheMemoryMaxMiB, api.CacheMemoryDefault)
 	w("  secretValueMaxBytes: %d,\n  passwordMin: %d,\n  passwordMax: %d,\n", api.SecretValueMaxBytes, api.PasswordMinLen, api.PasswordMaxLen)
 	w("  machineNameMax: %d,\n  emailMax: %d,\n  tokenNameMax: %d,\n  tokenMaxExpiryDays: %d,\n", api.MachineNameMaxLen, api.EmailMaxLen, api.TokenNameMaxLen, api.TokenMaxExpiryDays)
@@ -92,6 +93,7 @@ func TypeScript() string {
 	w("  backupPrefixDefault: %s,\n  backupPrefixPattern: %s,\n  backupScheduleDefault: %s,\n", q(api.BackupPrefixDefault), q(api.BackupPrefixPatternSource), q(api.BackupScheduleDefault))
 	w("  backupKeepMin: %d,\n  backupKeepMax: %d,\n  backupKeepDefault: %d,\n  backupKeepDaysMax: %d,\n", api.BackupKeepMin, api.BackupKeepMax, api.BackupKeepDefault, api.BackupKeepDaysMax)
 	w("  backupTimeoutMin: %d,\n  backupTimeoutMax: %d,\n  backupTimeoutDefault: %d,\n", api.BackupTimeoutMin, api.BackupTimeoutMax, api.BackupTimeoutDefault)
+	w("  backupPassphraseMin: %d,\n  controlPlaneSource: %s,\n", api.BackupPassphraseMin, q(api.ControlPlaneSource))
 	w("  s3BucketPattern: %s,\n  restoreModes: %s,\n", q(api.S3BucketPatternSource), q([]string{api.RestoreNew, api.RestoreReplace}))
 	w("  gitUrlMax: %d,\n  gitRefMax: %d,\n  buildArgsMax: %d,\n  gitDockerfileDefault: %s,\n  gitContextDefault: %s,\n", api.GitURLMaxLen, api.GitRefMaxLen, api.BuildArgsMax, q(api.GitDockerfileDefault), q(api.GitContextDefault))
 	w("  networkPrefixMin: %d,\n  networkPrefixMax: %d,\n  subnetPrefixMin: %d,\n  subnetPrefixMax: %d,\n  subnetsMax: %d,\n  defaultSubnetName: %s,\n",
@@ -152,6 +154,15 @@ func TypeScript() string {
 		q(api.SecretStoreProviders), api.StoreRefreshMin, api.StoreRefreshMax, api.StoreRefreshDefault, q(api.VaultMountDefault), q(api.InfisicalSiteDefault))
 	w("  secretKeyMax: %d,\n  secretFieldMax: %d,\n", api.SecretKeyMaxLen, api.SecretFieldMaxLen)
 	// v0.8 (L3-002 §11.9).
+	off := func(state string) (out []api.Kind) {
+		for _, k := range api.Kinds {
+			if k.OffIn(state) {
+				out = append(out, k)
+			}
+		}
+		return out
+	}
+	w("  projectStates: %s,\n  offWhenPaused: %s,\n  offWhenStopped: %s,\n", q(api.ProjectStates), q(off(api.ProjectPaused)), q(off(api.ProjectStopped)))
 	w("  machineStates: %s,\n  placedKinds: %s,\n  dataKinds: %s,\n", q(api.MachineStates), q(api.PlacedKinds), q(api.DataKinds))
 	w("  machineRef: %s,\n  machineRefPrefix: %s,\n", q(api.MachineRef), q(api.MachineRefPrefix))
 	w("  machineLabelsMax: %d,\n  labelKeyPattern: %s,\n  labelValuePattern: %s,\n  agentPortDefault: %d,\n  tunnelPortDefault: %d,\n",
@@ -183,6 +194,9 @@ func TypeScript() string {
 		api.PreviewTTLMin, api.PreviewTTLMax, api.PreviewTTLDefault, api.PreviewMaxActiveMin, api.PreviewMaxActiveMax, api.PreviewMaxDefault)
 	w("  tlsEngines: %s,\n  initScriptMax: %d,\n  notifiableEvents: %s,\n  alertEventsMax: %d,\n",
 		q(api.TLSEngines), api.InitScriptMax, q(api.NotifiableEvents), api.AlertEventsMax)
+	// Portable environments (L3-002 §19).
+	w("  cacheModes: %s,\n  beforeDeployTimeoutMin: %d,\n  beforeDeployTimeoutMax: %d,\n  beforeDeployTimeoutDefault: %d,\n",
+		q(api.CacheModes), api.BeforeDeployTimeoutMin, api.BeforeDeployTimeoutMax, api.BeforeDeployTimeoutDefault)
 	w("} as const;\n\n")
 	w("export const ROLES = %s as const;\n", q(api.Roles))
 	w("export const METRIC_UNITS = %s as const;\nexport type MetricUnit = (typeof METRIC_UNITS)[number];\n",

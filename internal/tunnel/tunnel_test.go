@@ -67,7 +67,7 @@ func TestRelay(t *testing.T) {
 		t.Errorf("a relay publishes 80 and 443 to unprivileged ports: %+v", r.Publish)
 	}
 	cfg := string(r.Files["haproxy.cfg"])
-	for _, want := range []string{"mode tcp", "bind :8080", "bind :8443", "server edge 10.89.0.5:12000 send-proxy-v2 check", "server edge 10.89.0.5:12001 send-proxy-v2 check"} {
+	for _, want := range []string{"mode tcp", "timeout check 1s", "downinter 500ms", "bind :8080", "bind :8443", "server edge 10.89.0.5:12000 send-proxy-v2 check", "server edge 10.89.0.5:12001 send-proxy-v2 check"} {
 		if !strings.Contains(cfg, want) {
 			t.Errorf("relay configuration lacks %q:\n%s", want, cfg)
 		}
@@ -114,5 +114,32 @@ func TestReadingWhatAgentsReport(t *testing.T) {
 	}
 	if why := TailscaleFailure([]string{"boot: Running 'tailscale up'", "backend error: invalid key: API key does not exist"}); !strings.Contains(why, "refused the auth key") {
 		t.Errorf("tailscale failure %q", why)
+	}
+}
+
+func TestARelayIsReachedOnceBothPortsAre(t *testing.T) {
+	up := func(p string) string {
+		return "[WARNING]  (8) : Server edge_" + p + "/edge is UP, reason: Layer4 check passed"
+	}
+	down := func(p string) string {
+		return "[WARNING]  (8) : Server edge_" + p + "/edge is DOWN, reason: Layer4 timeout"
+	}
+	for _, tc := range []struct {
+		name string
+		logs []string
+		want bool
+	}{
+		{"just started", []string{"[NOTICE]   (1) : Loading success."}, false},
+		{"one port", []string{up("http")}, false},
+		{"both ports", []string{up("https"), up("http")}, true},
+		{"one went away", []string{up("http"), up("https"), down("http")}, false},
+		{"back again", []string{up("http"), up("https"), down("http"), up("http")}, true},
+	} {
+		if got := RelayReached(tc.logs); got != tc.want {
+			t.Errorf("%s: %v", tc.name, got)
+		}
+	}
+	if cfg := string(RelayConfig("172.18.0.7", 12000, 12001)); strings.Count(cfg, "init-state down") != 2 {
+		t.Errorf("a relay must start down, or its log doesn't say when it first reaches home:\n%s", cfg)
 	}
 }

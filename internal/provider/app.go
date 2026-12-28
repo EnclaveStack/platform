@@ -6,6 +6,7 @@ import (
 	"maps"
 
 	"github.com/hashicorp/terraform-plugin-framework-timeouts/resource/timeouts"
+	"github.com/hashicorp/terraform-plugin-framework-validators/float64validator"
 	"github.com/hashicorp/terraform-plugin-framework-validators/int64validator"
 	"github.com/hashicorp/terraform-plugin-framework-validators/resourcevalidator"
 	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
@@ -28,15 +29,16 @@ type appModel struct {
 	Name    types.String `tfsdk:"name"`
 	Project types.String `tfsdk:"project"`
 	placementModel
-	Image        types.String       `tfsdk:"image"`
-	Source       *sourceGitModel    `tfsdk:"source"`
-	BuiltCommit  types.String       `tfsdk:"built_commit"`
-	Port         types.Int64        `tfsdk:"port"`
-	Command      types.List         `tfsdk:"command"`
-	Env          types.Map          `tfsdk:"env"`
-	SecretEnv    types.Map          `tfsdk:"secret_env"`
-	Publish      types.Bool         `tfsdk:"publish"`
-	MemoryMiB    types.Int64        `tfsdk:"memory_mib"`
+	Image       types.String    `tfsdk:"image"`
+	Source      *sourceGitModel `tfsdk:"source"`
+	BuiltCommit types.String    `tfsdk:"built_commit"`
+	Port        types.Int64     `tfsdk:"port"`
+	Command     types.List      `tfsdk:"command"`
+	Env         types.Map       `tfsdk:"env"`
+	SecretEnv   types.Map       `tfsdk:"secret_env"`
+	Publish     types.Bool      `tfsdk:"publish"`
+	MemoryMiB   types.Int64     `tfsdk:"memory_mib"`
+	limitsModel
 	Host         types.String       `tfsdk:"host"`
 	HostPort     types.Int64        `tfsdk:"host_port"`
 	InternalHost types.String       `tfsdk:"internal_host"`
@@ -53,9 +55,24 @@ type appModel struct {
 	BucketAccess []bucketGrantModel `tfsdk:"bucket_access"`
 	BucketCreds  types.String       `tfsdk:"bucket_credentials_secret"`
 	// v0.10 (L2-016 TF-55, ADR-056)
-	Previews   *previewsModel `tfsdk:"previews"`
-	WebhookURL types.String   `tfsdk:"webhook_url"`
-	Timeouts   timeouts.Value `tfsdk:"timeouts"`
+	Previews *previewsModel `tfsdk:"previews"`
+	// Portable environments (L2-017 TF-60, TF-61)
+	ImageCredentials types.String       `tfsdk:"image_credentials_secret"`
+	BeforeDeploy     *beforeDeployModel `tfsdk:"before_deploy"`
+	WebhookURL       types.String       `tfsdk:"webhook_url"`
+	Timeouts         timeouts.Value     `tfsdk:"timeouts"`
+}
+
+// beforeDeployModel mirrors api.BeforeDeploy.
+type beforeDeployModel struct {
+	Command types.List   `tfsdk:"command"`
+	Timeout types.Int64  `tfsdk:"timeout_seconds"`
+	Image   types.String `tfsdk:"image"`
+}
+
+// imageCredentialsAttr is image_credentials_secret on apps, jobs and functions (TF-60).
+func imageCredentialsAttr(extra string) schema.StringAttribute {
+	return schema.StringAttribute{Optional: true, Description: "Name of the secret a private image is pulled with. It holds JSON: username and password, or accessKey and secretKey for Amazon ECR." + extra}
 }
 
 // previewsModel mirrors api.Previews.
@@ -164,6 +181,10 @@ func (r *appResource) Schema(ctx context.Context, _ resource.SchemaRequest, resp
 				Description: "Publish the port on the host (requires port)."},
 			"memory_mib": schema.Int64Attribute{Optional: true, Computed: true, Default: int64default.StaticInt64(api.AppMemoryDefaultMiB),
 				Description: "Memory limit in MiB (64–16384).", Validators: []validator.Int64{int64validator.Between(api.AppMemoryMinMiB, api.AppMemoryMaxMiB)}},
+			"cpus": schema.Float64Attribute{Optional: true, Description: "Most processors each container may use (0.1–64). Leave it out for no limit.",
+				Validators: []validator.Float64{float64validator.Between(api.CPUsMin, api.CPUsMax)}},
+			"docker_permissions": schema.BoolAttribute{Optional: true, Computed: true, Default: booldefault.StaticBool(false),
+				Description: "Keep Docker's default permissions, for an image that uses sudo."},
 			"host":          schema.StringAttribute{Computed: true, Description: "Host to reach a published app from this machine."},
 			"host_port":     schema.Int64Attribute{Computed: true, Description: "Port to reach a published app from this machine."},
 			"internal_host": stableString("Host other apps use on the EnclaveStack network."),
@@ -188,6 +209,15 @@ func (r *appResource) Schema(ctx context.Context, _ resource.SchemaRequest, resp
 					"start_period_seconds": schema.Int64Attribute{Optional: true, Description: "Seconds to wait before the first check.",
 						Validators: []validator.Int64{int64validator.Between(0, api.HealthStartPeriodMax)}},
 				}},
+			"image_credentials_secret": imageCredentialsAttr(""),
+			"before_deploy": schema.SingleNestedAttribute{Optional: true,
+				Description: "A command that must succeed before each new revision starts, such as a database migration. An interrupted deploy runs it again, so it must be safe to run twice.",
+				Attributes: map[string]schema.Attribute{
+					"command": schema.ListAttribute{Required: true, ElementType: types.StringType, Description: "The command and its arguments."},
+					"timeout_seconds": schema.Int64Attribute{Optional: true, Computed: true, Default: int64default.StaticInt64(api.BeforeDeployTimeoutDefault), Description: "Stop it, and the deploy, after this many seconds (1–1800).",
+						Validators: []validator.Int64{int64validator.Between(api.BeforeDeployTimeoutMin, api.BeforeDeployTimeoutMax)}},
+					"image": schema.StringAttribute{Optional: true, Description: "Image it runs in (default: the new revision's)."},
+				}},
 			"serving_revision": schema.Int64Attribute{Computed: true, Description: "The revision receiving traffic."},
 			"replicas": schema.Int64Attribute{Optional: true, Computed: true, Default: int64default.StaticInt64(api.ReplicasDefault),
 				Description: "Containers per revision (1–10); a published app runs one.", Validators: []validator.Int64{int64validator.Between(api.ReplicasMin, api.ReplicasMax)}},
@@ -205,7 +235,7 @@ func (r *appResource) Schema(ctx context.Context, _ resource.SchemaRequest, resp
 
 func (m *appModel) spec(ctx context.Context) (api.AppSpec, diag.Diagnostics) {
 	var diags diag.Diagnostics
-	s := api.AppSpec{Image: m.Image.ValueString(), Port: int(m.Port.ValueInt64()), Publish: m.Publish.ValueBool(), MemoryMiB: int(m.MemoryMiB.ValueInt64()),
+	s := api.AppSpec{Image: m.Image.ValueString(), Port: int(m.Port.ValueInt64()), Publish: m.Publish.ValueBool(), MemoryMiB: int(m.MemoryMiB.ValueInt64()), ContainerLimits: m.limits(),
 		Network: m.Network.ValueString(), Subnet: m.Subnet.ValueString(), Replicas: int(m.Replicas.ValueInt64()), Volumes: mountsOf(m.Volumes), BucketAccess: grantsOf(m.BucketAccess), Placed: m.placed()}
 	if g := m.Source; g != nil {
 		s.Source = &api.GitSource{Git: g.Git.ValueString(), Ref: g.Ref.ValueString(), Dockerfile: g.Dockerfile.ValueString(), Context: g.Context.ValueString(),
@@ -230,6 +260,11 @@ func (m *appModel) spec(ctx context.Context) (api.AppSpec, diag.Diagnostics) {
 		diags.Append(m.SecretEnv.ElementsAs(ctx, &s.SecretEnv, false)...)
 	}
 	s.Strategy = m.Strategy.ValueString()
+	s.ImageCredentialsSecret = m.ImageCredentials.ValueString()
+	if b := m.BeforeDeploy; b != nil {
+		s.BeforeDeploy = &api.BeforeDeploy{TimeoutSeconds: int(b.Timeout.ValueInt64()), Image: b.Image.ValueString()}
+		diags.Append(b.Command.ElementsAs(ctx, &s.BeforeDeploy.Command, false)...)
+	}
 	if h := m.HealthCheck; h != nil {
 		s.HealthCheck = &api.HealthCheck{Type: h.Type.ValueString(), Path: h.Path.ValueString(), Port: int(h.Port.ValueInt64()),
 			IntervalSeconds: int(h.Interval.ValueInt64()), TimeoutSeconds: int(h.Timeout.ValueInt64()),
@@ -333,6 +368,7 @@ func (m *appModel) fill(r api.Resource) {
 		m.Port = types.Int64Value(int64(s.Port))
 	}
 	m.Publish, m.MemoryMiB = types.BoolValue(s.Publish), types.Int64Value(int64(s.MemoryMiB))
+	m.fillLimits(s.ContainerLimits)
 	m.Command = listOrNull(s.Command, m.Command)
 	m.Env = mapOrNull(s.Env, m.Env)
 	m.SecretEnv = mapOrNull(s.SecretEnv, m.SecretEnv)
@@ -343,6 +379,11 @@ func (m *appModel) fill(r api.Resource) {
 		m.Strategy = types.StringValue(api.StrategyRolling)
 	}
 	m.HealthCheck = fillHealth(s.HealthCheck, m.HealthCheck)
+	m.ImageCredentials = strOrNull(s.ImageCredentialsSecret)
+	m.BeforeDeploy = nil
+	if b := s.BeforeDeploy; b != nil {
+		m.BeforeDeploy = &beforeDeployModel{Command: listOrNull(b.Command, types.ListNull(types.StringType)), Timeout: types.Int64Value(int64(b.TimeoutSeconds)), Image: strOrNull(b.Image)}
+	}
 	m.Serving = outInt(r, "servingRevision")
 	m.Network, m.Subnet = strOrNull(s.Network), strOrNull(s.Subnet)
 	m.Replicas = types.Int64Value(int64(max(s.Replicas, 1)))
@@ -424,11 +465,12 @@ func (r *appResource) Update(ctx context.Context, req resource.UpdateRequest, re
 		return
 	}
 	// Send the whole spec: the API replaces present fields and clears the ones set to null.
-	patch := map[string]any{"image": nilIfEmptyString(spec.Image), "source": spec.Source, "publish": spec.Publish, "memoryMiB": spec.MemoryMiB,
+	patch := map[string]any{"image": nilIfEmptyString(spec.Image), "source": spec.Source, "publish": spec.Publish, "memoryMiB": spec.MemoryMiB, "cpus": plan.CPUs.ValueFloat64(), "dockerPermissions": plan.DockerPermissions.ValueBool(),
 		"port": nilIfZero(spec.Port), "command": nilIfEmpty(spec.Command), "env": nilIfEmptyMap(spec.Env), "secretEnv": nilIfEmptyMap(spec.SecretEnv),
 		"strategy": spec.Strategy, "healthCheck": spec.HealthCheck, // a nil check encodes as null: cleared
 		"network": nilIfEmptyString(spec.Network), "subnet": nilIfEmptyString(spec.Subnet), "replicas": spec.Replicas, "volumes": nilIfNoMounts(spec.Volumes),
-		"bucketAccess": nilIfNoGrants(spec.BucketAccess), "previews": spec.Previews}
+		"bucketAccess": nilIfNoGrants(spec.BucketAccess), "previews": spec.Previews,
+		"imageCredentialsSecret": nilIfEmptyString(spec.ImageCredentialsSecret), "beforeDeploy": spec.BeforeDeploy}
 	maps.Copy(patch, plan.machinePatch(&state.placementModel))
 	res, err := r.updateAndWait(ctx, state.ID.ValueString(), patch, timeout)
 	if err != nil {

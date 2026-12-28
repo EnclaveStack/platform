@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -228,7 +229,7 @@ func TestDiskVolumesGrowAndCopyThroughSnapshots(t *testing.T) {
 	}
 }
 
-func TestDisksWaitForTheHypervisorAndDriftRecreatesFilesystems(t *testing.T) {
+func TestDisksWaitForTheHypervisorAndALostFilesystemIsNotMadeAgainEmpty(t *testing.T) {
 	env := testenv.Start(t, testenv.WithConfig(func(c *server.Config) { c.DriftEvery = 100 * time.Millisecond }))
 	c, _ := env.Token(t, api.ScopeWrite)
 	ctx := context.Background()
@@ -251,7 +252,19 @@ func TestDisksWaitForTheHypervisorAndDriftRecreatesFilesystems(t *testing.T) {
 	vol, _ := c.CreateResource(ctx, api.KindVolume, "uploads", api.VolumeSpec{Type: api.VolumeFilesystem})
 	waitReadyWithin(t, c, vol.ID, 10*time.Second)
 	env.Fake.KillVolume(vol.ID)
-	waitFor(t, 10*time.Second, func() bool { return env.Fake.VolumeExists(vol.ID) })
+	waitFor(t, 10*time.Second, func() bool {
+		got, _ := c.GetResource(ctx, vol.ID)
+		return got.Status.Phase == api.PhaseFailed && strings.Contains(got.Status.Message, "enclave start-empty volume uploads")
+	})
+	if env.Fake.VolumeExists(vol.ID) {
+		t.Error("it was made again, empty")
+	}
+	if _, err := c.Action(ctx, vol.ID, api.ActionStartEmpty); err != nil {
+		t.Fatal(err)
+	}
+	if got := waitReadyWithin(t, c, vol.ID, 10*time.Second); got.Outputs[engine.OutputDataGone] != nil || !env.Fake.VolumeExists(vol.ID) {
+		t.Errorf("after starting empty: %v", got.Outputs)
+	}
 }
 
 func asAPIError(err error, out **api.Error) bool { return errors.As(err, out) }

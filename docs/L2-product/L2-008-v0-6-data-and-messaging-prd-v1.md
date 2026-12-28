@@ -6,9 +6,9 @@
 | Document ID | L2-008-v0-6-data-and-messaging-prd-v1 |
 | Layer | L2 — Product |
 | Status | Draft |
-| Version | v3 |
+| Version | v4 |
 | Created | 2026-10-21 |
-| Last Updated | 2026-10-24 |
+| Last Updated | 2026-12-25 |
 | Owner | Soupler |
 | Reviewers | Soupler |
 | Copyright | © 2026 Soupler |
@@ -66,7 +66,7 @@ Engineering: `L3-002` §9, `L3-003` ADR-029 – ADR-034, `L3-004` DAR-021 – DA
 
 | ID | Requirement | Priority |
 |---|---|---|
-| DBE-01 | A database's `engine` is `postgres` (default), `mysql`, `mongodb` or `clickhouse`. Versions: PostgreSQL 16 and 17; MySQL 8.4; MongoDB 7.0 and 8.0 (7.0 is the default); ClickHouse 25.8 and 26.3 (both long-term releases). Each engine has a default version (17 is not the default for PostgreSQL: 16 stays it, as in v0.2) | Must |
+| DBE-01 | A database's `engine` is `postgres` (default), `mysql`, `mongodb` or `clickhouse`. Versions: PostgreSQL 15, 16 and 17 (15 since `L2-017`); MySQL 8.4; MongoDB 7.0 and 8.0 (7.0 is the default); ClickHouse 25.8 and 26.3 (both long-term releases). Each engine has a default version (17 is not the default for PostgreSQL: 16 stays it, as in v0.2) | Must |
 | DBE-02 | Every engine gets one database and one user named after the resource (hyphens become underscores), and a managed password secret, as PostgreSQL does (CP-05) | Must |
 | DBE-03 | The outputs give the same fields for every engine (`internalHost`, `internalPort`, `host`, `port`, `database`, `username`, `passwordSecret`) and add `engine`. ClickHouse's `port` is its HTTP interface; its native protocol is `nativePort` / `internalNativePort` | Must |
 | DBE-04 | Engine and version can't change (CP-04) | Must |
@@ -211,3 +211,4 @@ Engineering: `L3-002` §9, `L3-003` ADR-029 – ADR-034, `L3-004` DAR-021 – DA
 | v1 | 2026-10-21 | Soupler | v0.6 scope: database engines, queue, topic, search, transcoder, cdn and email kinds (DBE, QUE, TOP, SRC, TRN, CDN, EML requirements). Scope, broker, search engine and email approach decided with the owner |
 | v2 | 2026-10-22 | Soupler | Delivery status: phases 1 – 6 built and tested on every surface and on real Docker; as-built notes (MongoDB 7.0 default, dead letters at the next receive, manual transcodes refused at concurrency, search and email placement fixed, LOGIN relay auth, fixed host ports) |
 | v3 | 2026-10-24 | Soupler | TRN-02, TRN-06 point to L2-012 (renditions, HLS ladder, output folders from tags) |
+| v4 | 2026-12-25 | Soupler | DBE-01: PostgreSQL 15, so a product that runs on 15 elsewhere keeps its version (L2-017) |

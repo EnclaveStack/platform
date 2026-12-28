@@ -14,6 +14,18 @@ import (
 
 // Functions (ADR-055, L2-016 FN-01 – FN-12).
 
+// imageCredentialRefs references the secret an image is pulled with, which can't be deleted while it is (REG-01).
+func imageCredentialRefs(ctx context.Context, q *store.Queries, project, name string) ([]store.Ref, error) {
+	if name == "" {
+		return nil, nil
+	}
+	sec, err := live(ctx, q, project, api.KindSecret, name, "spec.imageCredentialsSecret")
+	if err != nil {
+		return nil, err
+	}
+	return []store.Ref{{ToID: sec.ID, Field: "spec.imageCredentialsSecret"}}, nil
+}
+
 // functionRefs checks what a function names: its secrets, network, bucket grants and the queues and
 // buckets its triggers watch, which can't be deleted while it does.
 func (s *Resources) functionRefs(ctx context.Context, q *store.Queries, project string, f api.FunctionSpec) ([]store.Ref, error) {
@@ -21,6 +33,11 @@ func (s *Resources) functionRefs(ctx context.Context, q *store.Queries, project 
 	if err != nil {
 		return nil, err
 	}
+	pull, err := imageCredentialRefs(ctx, q, project, f.ImageCredentialsSecret)
+	if err != nil {
+		return nil, err
+	}
+	refs = append(refs, pull...)
 	placed, err := s.placementRefs(ctx, q, project, f.Network, f.Subnet, false)
 	if err != nil {
 		return nil, err
@@ -74,6 +91,9 @@ func (s *Resources) Invoke(ctx context.Context, p Principal, id string, body jso
 		}
 		if r.Kind != api.KindFunction {
 			return api.NewError(api.CodeActionNotSupported, fmt.Sprintf("Only functions can be invoked; this is a %s.", r.Kind))
+		}
+		if err := projectOn(r); err != nil {
+			return err
 		}
 		if r.Phase != api.PhaseReady {
 			return api.NewError(api.CodeResourceBusy, "Wait until the function is ready, or use Retry if it failed.")

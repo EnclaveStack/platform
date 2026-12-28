@@ -37,6 +37,7 @@ func TestAccOperateStack(t *testing.T) {
 resource "enclave_project" "shop" {
   name        = "shop"
   description = "the shop"
+  state       = "running"
 }
 resource "enclave_email" "mail" {
   name = "mail"

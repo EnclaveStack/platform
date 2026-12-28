@@ -18,7 +18,6 @@ import (
 	"time"
 
 	"github.com/docker/docker/api/types/container"
-	"github.com/docker/docker/api/types/volume"
 	"github.com/docker/go-connections/nat"
 
 	"github.com/enclavestack/platform/internal/engine"
@@ -275,6 +274,10 @@ func (d *Driver) startEdge(ctx context.Context, cfg engine.EdgeConfig, addrs map
 	if err := d.writeEdgeConfig(ctx, conf); err != nil {
 		return err
 	}
+	addr, httpPort, httpsPort := d.opts.edgePorts()
+	if p := d.takenPort(ctx, addr, httpPort, httpsPort); p != 0 {
+		return d.edgeFailed(fmt.Errorf("port %d: address already in use", p))
+	}
 	if err := d.start(ctx, engine.EdgeName); err != nil {
 		return d.edgeFailed(err)
 	}
@@ -343,11 +346,8 @@ func (d *Driver) createEdge(ctx context.Context) error {
 	if err := d.ensureImage(ctx, d.opts.EdgeImage, false); err != nil {
 		return err
 	}
-	vctx, cancel := context.WithTimeout(ctx, stepTimeout)
-	_, err := d.cli.VolumeCreate(vctx, volume.CreateOptions{Name: edgeVolume, Labels: map[string]string{LabelManaged: "true"}})
-	cancel()
-	if err != nil {
-		return d.classify(fmt.Errorf("create edge volume: %w", err))
+	if err := d.createVolume(ctx, edgeVolume, nil); err != nil {
+		return err
 	}
 	addr, httpPort, httpsPort := d.opts.edgePorts()
 	cfg := &container.Config{Image: d.opts.EdgeImage, Cmd: []string{"caddy", "run", "--config", edgeConfigFile},
@@ -355,7 +355,7 @@ func (d *Driver) createEdge(ctx context.Context) error {
 		ExposedPorts: nat.PortSet{"80/tcp": {}, "443/tcp": {}}}
 	host := &container.HostConfig{
 		RestartPolicy: container.RestartPolicy{Name: container.RestartPolicyUnlessStopped},
-		Resources:     container.Resources{Memory: 256 << 20},
+		Resources:     dataLimits(256),
 		Binds:         []string{edgeVolume + ":/data"},
 		// The gate listener on this machine, as the edge reaches it (ADR-053).
 		ExtraHosts: []string{gateHostEntry},
@@ -364,6 +364,7 @@ func (d *Driver) createEdge(ctx context.Context) error {
 			"443/tcp": {{HostIP: addr, HostPort: strconv.Itoa(httpsPort)}},
 		},
 	}
+	restrict(host, false)
 	netCfg, err := d.systemNetworking(ctx)
 	if err != nil {
 		return err

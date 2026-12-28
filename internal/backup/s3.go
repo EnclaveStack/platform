@@ -42,9 +42,9 @@ func friendly(err error) error {
 	if errors.As(err, &resp) {
 		switch resp.Code {
 		case "NoSuchBucket":
-			return fmt.Errorf("the bucket %s doesn't exist at the destination", resp.BucketName)
+			return &Refused{fmt.Sprintf("the bucket %s doesn't exist at the destination", resp.BucketName)}
 		case "AccessDenied", "InvalidAccessKeyId", "SignatureDoesNotMatch":
-			return fmt.Errorf("the destination rejected the credentials (%s)", resp.Code)
+			return &Refused{fmt.Sprintf("the destination rejected the credentials (%s)", resp.Code)}
 		case "NoSuchKey":
 			return ErrNotFound
 		}
@@ -83,7 +83,7 @@ func (s *s3Store) Head(ctx context.Context, key string) (ObjectHead, error) {
 	for k, v := range info.UserMetadata {
 		meta[strings.ToLower(k)] = v
 	}
-	return ObjectHead{Object: Object{Key: key, Size: info.Size, Modified: info.LastModified}, ContentType: info.ContentType, Meta: meta}, nil
+	return ObjectHead{Object: Object{Key: key, Size: info.Size, ETag: strings.Trim(info.ETag, `"`), Modified: info.LastModified}, ContentType: info.ContentType, Meta: meta}, nil
 }
 
 func (s *s3Store) Browse(ctx context.Context, prefix, after string, max int) ([]string, []Object, bool, error) {
@@ -101,7 +101,7 @@ func (s *s3Store) Browse(ctx context.Context, prefix, after string, max int) ([]
 		if strings.HasSuffix(o.Key, "/") {
 			folders = append(folders, o.Key)
 		} else {
-			objects = append(objects, Object{Key: o.Key, Size: o.Size, Modified: o.LastModified})
+			objects = append(objects, Object{Key: o.Key, Size: o.Size, ETag: strings.Trim(o.ETag, `"`), Modified: o.LastModified})
 		}
 	}
 	return folders, objects, false, nil

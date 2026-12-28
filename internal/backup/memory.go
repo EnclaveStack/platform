@@ -3,7 +3,8 @@ package backup
 import (
 	"bytes"
 	"context"
-	"errors"
+	"crypto/md5"
+	"fmt"
 	"io"
 	"maps"
 	"slices"
@@ -97,7 +98,7 @@ type memStore struct {
 
 func (s *memStore) check() error {
 	if msg := s.m.refuse[s.id]; msg != "" {
-		return errors.New(msg)
+		return &Refused{msg}
 	}
 	return nil
 }
@@ -130,6 +131,8 @@ func (s *memStore) Get(_ context.Context, key string) (io.ReadCloser, error) {
 	return io.NopCloser(bytes.NewReader(b)), nil
 }
 
+func etagOf(b []byte) string { return fmt.Sprintf("%x", md5.Sum(b)) } //nolint:gosec // what S3 answers
+
 func (s *memStore) Head(_ context.Context, key string) (ObjectHead, error) {
 	s.m.mu.Lock()
 	defer s.m.mu.Unlock()
@@ -157,7 +160,7 @@ func (s *memStore) Browse(_ context.Context, prefix, after string, max int) ([]s
 		if i := strings.Index(k[len(prefix):], "/"); i >= 0 {
 			entries[k[:len(prefix)+i+1]] = Object{}
 		} else {
-			entries[k] = Object{Key: k, Size: int64(len(b)), Modified: s.m.modified[s.id][k]}
+			entries[k] = Object{Key: k, Size: int64(len(b)), ETag: etagOf(b), Modified: s.m.modified[s.id][k]}
 		}
 	}
 	keys := slices.Sorted(maps.Keys(entries))

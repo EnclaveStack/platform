@@ -131,6 +131,7 @@ export function SectionPage() {
   const counts = {
     ready: live.filter((r) => r.status.phase === 'ready').length,
     busy: live.filter((r) => inProgress(r.status.phase)).length,
+    stopped: live.filter((r) => r.status.phase === 'stopped').length,
     failed: live.filter((r) => r.status.phase === 'failed').length,
   };
   // Records are part of their zone's guide (CON-67).
@@ -188,6 +189,7 @@ export function SectionPage() {
           <StatTile label="Total" value={total} />
           <StatTile label="Running" value={counts.ready} tone="ok" />
           {counts.busy > 0 && <StatTile label="In progress" value={counts.busy} />}
+          {counts.stopped > 0 && <StatTile label="Stopped" value={counts.stopped} />}
           {counts.failed > 0 && <StatTile label="Need attention" value={counts.failed} tone="bad" />}
         </StatRow>
       )}

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math/rand/v2"
 	"net/http"
+	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -95,11 +96,6 @@ func TestEdgeMachine(t *testing.T) {
 		}
 		return strings.Join(keep, "\n")
 	}
-	t.Cleanup(func() {
-		if t.Failed() {
-			t.Logf("server log (without requests):\n%s", tail(serverLog(), 80))
-		}
-	})
 	_, c := setupAndToken(t, s)
 	explain = func() string {
 		var b strings.Builder
@@ -152,8 +148,14 @@ func TestEdgeMachine(t *testing.T) {
 		for _, name := range []string{"es-e2e-pebble-" + sfx, "es-e2e-chall-" + sfx, "es-system-edge", "es-system-mesh"} {
 			_ = exec.Command("docker", "rm", "-f", name).Run()
 		}
-		for _, v := range []string{"es-system-mesh-data", "es-system-edge-data"} {
-			_ = exec.Command("docker", "volume", "rm", v).Run()
+		// The keeper holds them (DAT-01). Left behind, the certificate account of this Pebble breaks the next run.
+		_ = removeVolumes("es-system-mesh-data", "es-system-edge-data")
+	})
+
+	// Clean-ups run last first: the log is read before the server goes.
+	t.Cleanup(func() {
+		if t.Failed() {
+			t.Logf("server log (without requests):\n%s", tail(serverLog(), 80))
 		}
 	})
 
@@ -205,9 +207,18 @@ func TestEdgeMachine(t *testing.T) {
 		t.Fatal("the app was placed on the edge machine")
 	}
 
+	// The test's own containers take addresses at the end of the range. Docker would pick the lowest free one,
+	// which can be in the edge machine's pool: its relay then gets the same address, and never works.
+	subnet := netip.MustParsePrefix(docker(t, "network", "inspect", "enclave", "--format", "{{(index .IPAM.Config 0).Subnet}}"))
+	outside := func(last byte) string {
+		a := subnet.Masked().Addr().As4()
+		a[2], a[3] = a[2]|byte(0xff>>max(0, min(8, subnet.Bits()-16))), last
+		return netip.AddrFrom4(a).String()
+	}
+
 	// Pebble on the main machine's network, as the CA the edge proxy asks; its DNS points every name at
 	// the edge machine's published port 80, so the HTTP challenge travels through the relay.
-	docker(t, "run", "-d", "--name", "es-e2e-chall-"+sfx, "--network", "enclave", "--label", "enclave.managed=true", challImage,
+	docker(t, "run", "-d", "--name", "es-e2e-chall-"+sfx, "--network", "enclave", "--ip", outside(250), "--label", "enclave.managed=true", challImage,
 		"-defaultIPv4", gw, "-defaultIPv6", "", "-http01", "", "-https01", "", "-tlsalpn01", "", "-doh", "")
 	chall := docker(t, "inspect", "es-e2e-chall-"+sfx, "--format", "{{.NetworkSettings.Networks.enclave.IPAddress}}")
 	cfg := fmt.Sprintf(`{"pebble":{"listenAddress":"0.0.0.0:14000","managementListenAddress":"0.0.0.0:15000",
@@ -217,7 +228,7 @@ func TestEdgeMachine(t *testing.T) {
 	if err := os.WriteFile(cfgFile, []byte(cfg), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	docker(t, "run", "-d", "--name", "es-e2e-pebble-"+sfx, "--network", "enclave", "--network-alias", "pebble", "--label", "enclave.managed=true",
+	docker(t, "run", "-d", "--name", "es-e2e-pebble-"+sfx, "--network", "enclave", "--ip", outside(251), "--network-alias", "pebble", "--label", "enclave.managed=true",
 		"-e", "PEBBLE_VA_NOSLEEP=1", "-e", "PEBBLE_WFE_NONCEREJECT=0", "-v", cfgFile+":/etc/es-test/pebble.json:ro",
 		pebbleImage, "-config", "/etc/es-test/pebble.json", "-dnsserver", chall+":8053")
 
@@ -226,6 +237,19 @@ func TestEdgeMachine(t *testing.T) {
 	if relay.Outputs["publicAddress"] != gw {
 		t.Errorf("relay public address %v, want %s", relay.Outputs["publicAddress"], gw)
 	}
+	// Registered last, so it runs before anything is removed: what each hop saw when a certificate or a visitor's request failed.
+	t.Cleanup(func() {
+		if !t.Failed() {
+			return
+		}
+		out, _ := exec.Command("docker", "logs", "--timestamps", "--tail", "40", "es-system-edge").CombinedOutput()
+		t.Logf("%s: edge proxy log:\n%s", time.Now().UTC().Format(time.RFC3339Nano), out)
+		out, _ = exec.Command("docker", "exec", edge, "sh", "-c", "for c in $(docker ps -q --filter name=es-relay-); do docker logs --timestamps --tail 40 $c 2>&1; done").CombinedOutput()
+		t.Logf("relay log:\n%s", out)
+		out, _ = exec.Command("docker", "logs", "--timestamps", "--tail", "60", "es-e2e-pebble-"+sfx).CombinedOutput()
+		t.Logf("Pebble log:\n%s", out)
+	})
+
 	dom, err := c.CreateResource(ctx, api.KindDomain, "stage", api.DomainSpec{Hostname: host, App: "web", Tunnel: "edge", TLS: api.TLSAuto,
 		Gate: &api.Gate{Mode: api.GateNone}})
 	if err != nil {
@@ -240,9 +264,13 @@ func TestEdgeMachine(t *testing.T) {
 	// certificate; the app sees the visitor's address, carried by PROXY protocol (EDG-04).
 	visit := func(args ...string) string {
 		t.Helper()
-		out, _ := exec.Command("docker", append([]string{"run", "--rm", "--network", "bridge", curlImage, "-sk", "-v", "--max-time", "10",
-			"--resolve", host + ":443:" + edgeIP, "--resolve", host + ":80:" + edgeIP}, args...)...).CombinedOutput()
-		return string(out)
+		// Headers (stderr) and the page (stdout) apart: in one buffer the page can land inside a header line.
+		var page, headers strings.Builder
+		cmd := exec.Command("docker", append([]string{"run", "--rm", "--network", "bridge", curlImage, "-sk", "-v", "--max-time", "10",
+			"--resolve", host + ":443:" + edgeIP, "--resolve", host + ":80:" + edgeIP}, args...)...)
+		cmd.Stdout, cmd.Stderr = &page, &headers
+		_ = cmd.Run()
+		return headers.String() + page.String()
 	}
 	var page string
 	until(t, time.Minute, "the visitor's page", func() bool {
@@ -256,9 +284,10 @@ func TestEdgeMachine(t *testing.T) {
 	if visitor == nil || !strings.HasPrefix(visitor[1], strings.TrimSuffix(gw, ".1")) || visitor[1] == gw {
 		t.Errorf("the app didn't see the visitor's own address: %v\n%s", visitor, tail(page, 30))
 	}
-	if out := visit("http://" + host + "/x"); !strings.Contains(out, "< HTTP/1.1 308") {
-		t.Errorf("plain HTTP isn't sent to HTTPS:\n%s", tail(out, 20))
-	}
+	// The relay checks its two ports separately, so 80 can come back a moment after 443.
+	until(t, 5*time.Second, "plain HTTP sent to HTTPS", func() bool {
+		return strings.Contains(visit("http://"+host+"/x"), "< HTTP/1.1 308")
+	})
 	if out := visit("-H", "Host: other.example.test", "http://"+edgeIP+"/"); !strings.Contains(out, "< HTTP/1.1 404") {
 		t.Errorf("another hostname through the relay:\n%s", tail(out, 20))
 	}

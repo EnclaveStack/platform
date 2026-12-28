@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"strings"
@@ -13,13 +14,16 @@ import (
 )
 
 func (a *app) loginCmd() *cobra.Command {
-	var email, role string
+	var email, role, name string
 	var projects []string
 	cmd := &cobra.Command{
 		Use:   "login",
 		Short: "Sign in and save an API token for this machine",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if name != "" && api.ValidateName(name) != nil {
+				return usagef("--name takes lowercase letters, digits and hyphens")
+			}
 			server, _ := a.resolved()
 			if a.server != "" {
 				server = a.server
@@ -31,7 +35,7 @@ func (a *app) loginCmd() *cobra.Command {
 				if err != nil {
 					return err
 				}
-				if err := a.saveConfig(Config{Server: server, Token: a.token}); err != nil {
+				if err := a.saveLogin(name, server, a.token); err != nil {
 					return err
 				}
 				fmt.Fprintf(a.io.Out, "Signed in to %s as %s with %s. Saved to %s.\n", server, s.User.Email, accessText(s), a.configPath())
@@ -61,17 +65,76 @@ func (a *app) loginCmd() *cobra.Command {
 				return err
 			}
 			_ = c.SignOut(ctx) // the token replaces the short-lived session
-			if err := a.saveConfig(Config{Server: server, Token: tok.Secret}); err != nil {
+			if err := a.saveLogin(name, server, tok.Secret); err != nil {
 				return err
 			}
 			fmt.Fprintf(a.io.Out, "Signed in to %s as %s. Token %s… saved to %s.\n", server, email, tok.Token.Prefix, a.configPath())
 			return nil
 		},
 	}
+	cmd.Flags().StringVar(&name, "name", "", "remember this server under a name, for the environments of an app file")
 	cmd.Flags().StringVar(&email, "email", "", "email (prompted when omitted)")
 	cmd.Flags().StringVar(&role, "role", "", "the saved token's role: viewer, editor or admin (default: your strongest)")
 	cmd.Flags().StringArrayVar(&projects, "token-project", nil, "limit the saved token to this project (repeatable; default: all)")
 	return cmd
+}
+
+func (a *app) serversCmd() *cobra.Command {
+	cmd := &cobra.Command{Use: "servers", Short: "List the servers you signed in to by name", Args: cobra.NoArgs,
+		RunE: func(*cobra.Command, []string) error {
+			cfg := a.loadConfig()
+			type item struct {
+				Name   string `json:"name"`
+				Server string `json:"server"`
+			}
+			list, rows := []item{}, [][]string{}
+			for _, n := range sortedKeys(cfg.Servers) { // never the tokens
+				list = append(list, item{n, cfg.Servers[n].Server})
+				rows = append(rows, []string{n, cfg.Servers[n].Server})
+			}
+			if a.output == "json" {
+				return a.json(map[string]any{"items": list})
+			}
+			a.table([]string{"NAME", "SERVER"}, rows)
+			return nil
+		}}
+	rm := &cobra.Command{Use: "rm NAME", Short: "Revoke the token saved for a server and forget it", Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			cfg := a.loadConfig()
+			s, ok := cfg.Servers[args[0]]
+			if !ok {
+				return &api.Error{Code: api.CodeNotFound, Message: "There's no server named " + args[0] + "."}
+			}
+			revoked := a.revoke(cmd.Context(), s.Server, s.Token)
+			delete(cfg.Servers, args[0])
+			if err := a.saveConfig(cfg); err != nil {
+				return err
+			}
+			if !revoked {
+				fmt.Fprintf(a.io.Out, "Forgot %s. Its token couldn't be revoked: do that in the console of %s.\n", args[0], s.Server)
+				return nil
+			}
+			fmt.Fprintf(a.io.Out, "Forgot %s and revoked its token.\n", args[0])
+			return nil
+		}}
+	cmd.AddCommand(rm)
+	return cmd
+}
+
+// revoke revokes a saved token on its server.
+func (a *app) revoke(ctx context.Context, server, token string) bool {
+	c := a.newClient(server, token)
+	toks, err := c.ListTokens(ctx, false)
+	if err != nil {
+		return false
+	}
+	done := false
+	for _, t := range toks {
+		if strings.HasPrefix(token, t.Prefix) {
+			done = c.RevokeToken(ctx, t.ID) == nil
+		}
+	}
+	return done
 }
 
 func article(word string) string {
@@ -114,14 +177,7 @@ func (a *app) logoutCmd() *cobra.Command {
 				fmt.Fprintln(a.io.Out, "Not signed in.")
 				return nil
 			}
-			c := a.newClient(cfg.Server, cfg.Token)
-			if toks, err := c.ListTokens(cmd.Context(), false); err == nil {
-				for _, t := range toks {
-					if len(cfg.Token) >= len(t.Prefix) && cfg.Token[:len(t.Prefix)] == t.Prefix {
-						_ = c.RevokeToken(cmd.Context(), t.ID)
-					}
-				}
-			}
+			a.revoke(cmd.Context(), cfg.Server, cfg.Token)
 			cfg.Token = ""
 			if err := a.saveConfig(cfg); err != nil {
 				return err

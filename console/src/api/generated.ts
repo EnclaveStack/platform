@@ -4,7 +4,7 @@
 export const KINDS = ["app","database","cache","bucket","secret","domain","job","backup","network","firewall","loadbalancer","zone","record","vm","volume","snapshot","queue","topic","search","transcoder","cdn","email","dashboard","alert","channel","logexport","secretstore","stack","tunnel","function"] as const;
 export type Kind = (typeof KINDS)[number];
 
-export const PHASES = ["pending","provisioning","ready","updating","deleting","failed"] as const;
+export const PHASES = ["pending","provisioning","ready","updating","deleting","failed","stopped"] as const;
 export type Phase = (typeof PHASES)[number];
 
 export const STEP_STATES = ["pending","active","done","failed"] as const;
@@ -38,6 +38,7 @@ export const ERROR_STATUS = {
   PAYLOAD_TOO_LARGE: 413,
   PRECONDITION_FAILED: 412,
   PREVIEW_LIMIT: 409,
+  PROJECT_LIVE: 409,
   PROJECT_NOT_EMPTY: 409,
   RATE_LIMITED: 429,
   RESOURCE_BUSY: 409,
@@ -61,7 +62,7 @@ export type FieldCode = (typeof FIELD_CODES)[number];
 export const ID_PREFIX: Record<Kind, string> = {"alert":"alrt","app":"app","backup":"bak","bucket":"bkt","cache":"cache","cdn":"cdn","channel":"chan","dashboard":"dash","database":"db","domain":"dom","email":"mail","firewall":"fw","function":"fn","job":"job","loadbalancer":"lb","logexport":"logx","network":"net","queue":"q","record":"rec","search":"srch","secret":"sec","secretstore":"sst","snapshot":"snap","stack":"stk","topic":"tpc","transcoder":"tc","tunnel":"tun","vm":"vm","volume":"vol","zone":"zone"};
 export const STEP_NAMES: Record<Kind, readonly string[]> = {"alert":["check"],"app":["pull","start","health","switch"],"backup":["check","schedule"],"bucket":["objectstore","bucket"],"cache":["pull","create","start","healthy"],"cdn":["pull","cache","edge","certificate"],"channel":["check"],"dashboard":["check"],"database":["pull","create","start","healthy"],"domain":["edge","route","certificate"],"email":["pull","create","start","healthy"],"firewall":["resolve","apply"],"function":["check","ready"],"job":["schedule"],"loadbalancer":["pull","configure","start","healthy"],"logexport":["check","start"],"network":["network","attach"],"queue":["broker","queue"],"record":["zone","record"],"search":["pull","create","start","healthy"],"secret":["store"],"secretstore":["credentials","connect"],"snapshot":["source","copy"],"stack":["members"],"topic":["broker","topic","subscriptions"],"transcoder":["check","watch"],"tunnel":["check","connector","address"],"vm":["image","disk","network","boot"],"volume":["create","fill"],"zone":["credentials","zone"]};
 
-export const ACTIONS = ["restart","redeploy","reconcile","run","restore","start","stop","purge","test","refresh"] as const;
+export const ACTIONS = ["restart","redeploy","reconcile","run","restore","start","stop","purge","test","refresh","start-empty"] as const;
 export const HEADERS = { requestId: "X-Request-Id", idempotencyKey: "Idempotency-Key", csrf: "X-Enclave-CSRF", objectTagPrefix: "X-Enclave-Tag-" } as const;
 
 /** Validation rules (L3-002 §4) — the same numbers and patterns the server enforces. */
@@ -81,6 +82,8 @@ export const RULES = {
   appMemoryMin: 64,
   appMemoryMax: 16384,
   appMemoryDefault: 256,
+  cpusMin: 0.1,
+  cpusMax: 64,
   cacheMemoryMin: 64,
   cacheMemoryMax: 4096,
   cacheMemoryDefault: 256,
@@ -91,7 +94,7 @@ export const RULES = {
   emailMax: 254,
   tokenNameMax: 64,
   tokenMaxExpiryDays: 365,
-  databaseVersions: ["16","17"],
+  databaseVersions: ["15","16","17"],
   defaultDatabaseVersion: "16",
   databaseEngine: "postgres",
   cacheEngine: "redis",
@@ -131,6 +134,8 @@ export const RULES = {
   backupTimeoutMin: 60,
   backupTimeoutMax: 86400,
   backupTimeoutDefault: 7200,
+  backupPassphraseMin: 12,
+  controlPlaneSource: "control-plane",
   s3BucketPattern: "^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$",
   restoreModes: ["new","replace"],
   gitUrlMax: 512,
@@ -211,7 +216,7 @@ export const RULES = {
   firewallKinds: ["app","database","cache","loadbalancer","vm","search","email"],
   placeableKinds: ["app","database","cache","job","search","email"],
   databaseEngines: ["postgres","mysql","mongodb","clickhouse"],
-  databaseEngineVersions: {"clickhouse":["26.3","25.8"],"mongodb":["7.0","8.0"],"mysql":["8.4"],"postgres":["16","17"]},
+  databaseEngineVersions: {"clickhouse":["26.3","25.8"],"mongodb":["7.0","8.0"],"mysql":["8.4"],"postgres":["15","16","17"]},
   databaseDefaultVersions: {"clickhouse":"26.3","mongodb":"7.0","mysql":"8.4","postgres":"16"},
   queueVisibilityMin: 1,
   queueVisibilityMax: 43200,
@@ -310,6 +315,9 @@ export const RULES = {
   infisicalSiteDefault: "https://app.infisical.com",
   secretKeyMax: 512,
   secretFieldMax: 128,
+  projectStates: ["running","paused","stopped"],
+  offWhenPaused: ["app","domain","job","record","vm","topic","transcoder","function"],
+  offWhenStopped: ["app","database","cache","domain","job","backup","loadbalancer","record","vm","topic","search","transcoder","cdn","email","function"],
   machineStates: ["waiting","online","offline"],
   placedKinds: ["app","database","cache","job","loadbalancer","vm","volume","search","email","function"],
   dataKinds: ["database","cache","search","email","volume","vm"],
@@ -382,6 +390,10 @@ export const RULES = {
   initScriptMax: 65536,
   notifiableEvents: ["ready","redeployed","failed","built","build_failed","run_failed","run_timed_out","restored","rescheduled","moved","drift_detected","certificate_renewed","preview_created","preview_deleted"],
   alertEventsMax: 20,
+  cacheModes: ["cache","durable"],
+  beforeDeployTimeoutMin: 1,
+  beforeDeployTimeoutMax: 1800,
+  beforeDeployTimeoutDefault: 600,
 } as const;
 
 export const ROLES = ["viewer","editor","admin"] as const;

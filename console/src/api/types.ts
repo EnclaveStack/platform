@@ -83,8 +83,16 @@ export interface Placed {
   machineLabels?: Record<string, string>;
 }
 
+/** What a container may use and do (L2-018, ADR-069). */
+export interface ContainerLimits {
+  /** The most processors each container may use, 0.1–64; none or 0 is no limit. */
+  cpus?: number;
+  /** Keep the permissions Docker gives by default, for an image that uses sudo. */
+  dockerPermissions?: boolean;
+}
+
 /** Exactly one of image and source. */
-export interface AppSpec extends Placed {
+export interface AppSpec extends Placed, ContainerLimits {
   image?: string;
   source?: GitSource;
   port?: number;
@@ -104,6 +112,15 @@ export interface AppSpec extends Placed {
   /** Buckets it reaches with keys of its own (L2-011); the list replaces the old one. */
   bucketAccess?: BucketGrant[];
   previews?: Previews;
+  /** The secret a private image is pulled with (L2-017 REG-01, ADR-062). */
+  imageCredentialsSecret?: string;
+  beforeDeploy?: BeforeDeploy;
+}
+/** A command that must succeed before a new revision starts (L2-017 BFD-01, ADR-063). */
+export interface BeforeDeploy {
+  command: string[];
+  timeoutSeconds?: number;
+  image?: string;
 }
 export type TlsMode = 'auto' | 'internal' | 'off';
 
@@ -172,7 +189,7 @@ export interface TunnelSpec {
 export type Overlap = 'forbid' | 'allow';
 
 /** A command on a schedule (ADR-017, L3-002 §6.2). Exactly one of app or image. */
-export interface JobSpec extends Placed {
+export interface JobSpec extends Placed, ContainerLimits {
   schedule: string;
   timeZone?: string;
   app?: string;
@@ -189,6 +206,8 @@ export interface JobSpec extends Placed {
   volumes?: VolumeMount[];
   /** A job from an image only; a job with app uses the app's (L2-011 BKA-05). */
   bucketAccess?: BucketGrant[];
+  /** A job from an image only; a job with app uses the app's (L2-017 REG-04). */
+  imageCredentialsSecret?: string;
 }
 
 /** Exactly one of schedule, queue and bucket; at most one schedule (L2-016 FN-02). */
@@ -201,7 +220,7 @@ export interface FunctionTrigger {
 }
 
 /** An image started once per event (L2-016 FN-01, ADR-055). */
-export interface FunctionSpec extends Placed {
+export interface FunctionSpec extends Placed, ContainerLimits {
   image: string;
   command?: string[];
   env?: Record<string, string>;
@@ -213,13 +232,16 @@ export interface FunctionSpec extends Placed {
   network?: string;
   subnet?: string;
   bucketAccess?: BucketGrant[];
+  imageCredentialsSecret?: string;
 }
 
-/** Scheduled dumps of a database, cache or filesystem volume (ADR-018, ADR-059). Exactly one source, one destination. */
+/** Scheduled copies of a database, cache, filesystem volume or this control plane (ADR-018, ADR-059, ADR-064). Exactly one source, one destination. */
 export interface BackupSource {
   database?: string;
   cache?: string;
   volume?: string;
+  /** EnclaveStack's own database and master key; for machine admins, always encrypted. */
+  controlPlane?: boolean;
 }
 export interface S3Destination {
   endpoint: string;
@@ -241,6 +263,8 @@ export interface BackupSpec {
   keep?: number;
   keepDays?: number;
   timeoutSeconds?: number;
+  /** The secret holding the passphrase backups are encrypted with. */
+  encryptionSecret?: string;
 }
 
 export type RestoreMode = 'new' | 'replace';
@@ -299,10 +323,13 @@ export interface DatabaseSpec extends Placed {
   /** Run once when the database is first made; immutable (DBX-04). */
   initScript?: string;
 }
+export type CacheMode = 'cache' | 'durable';
 export interface CacheSpec extends Placed {
   engine: 'redis';
   version: string;
   maxMemoryMiB?: number;
+  /** durable evicts nothing and refuses writes when full (L2-017 RED-01). */
+  mode?: CacheMode;
   network?: string;
   subnet?: string;
 }
@@ -608,6 +635,8 @@ export interface Email extends EmailSummary {
 
 export interface BucketSpec {
   versioning?: boolean;
+  /** A bucket outside EnclaveStack: used, never created, configured or deleted (ADR-065). */
+  external?: S3Destination;
 }
 /** The value is write-only: responses carry an empty object, or the source of a synced secret (ADR-041). */
 export interface SecretSpec {
@@ -951,6 +980,26 @@ export interface Project {
   description: string;
   createdAt: string;
   resources: number;
+  state: ProjectState;
+  /** It holds the real data: nothing is copied over it. */
+  live: boolean;
+  /** Everything in it has followed its state. */
+  settled: boolean;
+  /** What hasn't yet, as "kind/name". */
+  waiting: string[];
+  /** It has a network of its own; projects made before 0.11.0 share one. */
+  isolated: boolean;
+  copiedFrom?: string;
+  copiedAt?: string;
+}
+
+/** paused: programs are off, data services run; stopped: both are off (L3-002 §19.6). */
+export type ProjectState = (typeof RULES.projectStates)[number];
+
+export interface UpdateProject {
+  description?: string;
+  state?: ProjectState;
+  live?: boolean;
 }
 
 export interface UserSummary {

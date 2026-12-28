@@ -141,12 +141,16 @@ func (e *probeSetupError) Error() string { return "start the health-check helper
 func (e *probeSetupError) Unwrap() error { return e.err }
 
 // probeRevision waits until a new revision passes its health check, reporting each attempt. It fails
-// fast if the container stops.
+// fast if the container stops, or restarts more often than it had before.
 func (d *Driver) probeRevision(ctx context.Context, name string, s api.AppSpec, report engine.Reporter) error {
 	hc := effectiveCheck(s)
+	before, err := d.restarts(ctx, name)
+	if err != nil {
+		return err
+	}
 	if hc.Type == api.HealthNone {
 		engine.Note(report, "Waiting for the new revision to keep running for 5 seconds.")
-		return d.waitStable(ctx, name, settleNoCheck)
+		return d.waitStableAfter(ctx, name, settleNoCheck, before)
 	}
 	if hc.Type != api.HealthCommand {
 		if err := d.ensureProbe(ctx); err != nil {
@@ -155,7 +159,7 @@ func (d *Driver) probeRevision(ctx context.Context, name string, s api.AppSpec, 
 	}
 	if hc.StartPeriodSeconds > 0 {
 		engine.Note(report, fmt.Sprintf("Waiting %d s for the new revision to start.", hc.StartPeriodSeconds))
-		if err := d.waitStable(ctx, name, time.Duration(hc.StartPeriodSeconds)*time.Second); err != nil {
+		if err := d.waitStableAfter(ctx, name, time.Duration(hc.StartPeriodSeconds)*time.Second, before); err != nil {
 			return err
 		}
 	}
@@ -167,7 +171,7 @@ func (d *Driver) probeRevision(ctx context.Context, name string, s api.AppSpec, 
 	timeout := time.Duration(hc.TimeoutSeconds) * time.Second
 	last := ""
 	for attempt := 1; attempt <= hc.Retries; attempt++ {
-		if err := d.stillRunning(ctx, name); err != nil {
+		if err := d.stillRunningAfter(ctx, name, before); err != nil {
 			return err
 		}
 		pctx, cancel := context.WithTimeout(ctx, timeout+5*time.Second)
@@ -220,9 +224,13 @@ func describeProbe(kind string, r execResult) string {
 
 // waitStable fails if the container stops or restarts within d; otherwise returns after d.
 func (d *Driver) waitStable(ctx context.Context, name string, dur time.Duration) error {
+	return d.waitStableAfter(ctx, name, dur, 0)
+}
+
+func (d *Driver) waitStableAfter(ctx context.Context, name string, dur time.Duration, restarts int) error {
 	deadline := time.Now().Add(dur)
 	for {
-		if err := d.stillRunning(ctx, name); err != nil {
+		if err := d.stillRunningAfter(ctx, name, restarts); err != nil {
 			return err
 		}
 		if !time.Now().Before(deadline) {
@@ -234,7 +242,21 @@ func (d *Driver) waitStable(ctx context.Context, name string, dur time.Duration)
 	}
 }
 
+// restarts is how often Docker has restarted a container since it was last started on purpose.
+func (d *Driver) restarts(ctx context.Context, name string) (int, error) {
+	c, err := d.inspect(ctx, name)
+	if err != nil || c == nil {
+		return 0, err
+	}
+	return c.RestartCount, nil
+}
+
 func (d *Driver) stillRunning(ctx context.Context, name string) error {
+	return d.stillRunningAfter(ctx, name, 0)
+}
+
+// stillRunningAfter fails if a container isn't running, or was restarted more than restarts times.
+func (d *Driver) stillRunningAfter(ctx context.Context, name string, restarts int) error {
 	c, err := d.inspect(ctx, name)
 	if err != nil {
 		return err
@@ -244,7 +266,7 @@ func (d *Driver) stillRunning(ctx context.Context, name string) error {
 		return fmt.Errorf("the new revision disappeared")
 	case c.State == nil:
 		return nil
-	case c.State.Status == "exited" || c.State.Status == "dead" || c.State.Restarting || c.RestartCount > 0:
+	case c.State.Status == "exited" || c.State.Status == "dead" || c.State.Restarting || c.RestartCount > restarts:
 		return fmt.Errorf("the new revision stopped (exit code %d)", c.State.ExitCode)
 	}
 	return nil

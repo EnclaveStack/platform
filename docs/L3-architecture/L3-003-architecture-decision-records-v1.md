@@ -6,9 +6,9 @@
 | Document ID | L3-003-architecture-decision-records-v1 |
 | Layer | L3 — Architecture |
 | Status | Draft |
-| Version | v21 |
+| Version | v25 |
 | Created | 2026-10-20 |
-| Last Updated | 2026-10-27 |
+| Last Updated | 2026-12-27 |
 | Owner | Soupler |
 | Reviewers | Soupler |
 | Copyright | © 2026 Soupler |
@@ -717,14 +717,14 @@ The decisions that shape how EnclaveStack works, numbered after ADR-001 and ADR-
   - **Every network on every machine.** The router ensures each network on every online machine, with the same range. The default network `enclave` takes the main machine's range on every other machine. A machine that has a foreign network overlapping that range reports it, as NET-01 does.
   - **Mesh container.** With two or more machines, each machine runs `es-system-mesh` from `enclave.local/mesh:<hash>`. The image is built on the machine through the build path (ADR-019) from an embedded Dockerfile: a pinned `golang` stage compiles the `es-mesh` helper (standard library only), and a pinned `alpine` stage adds `wireguard-tools`, `iproute2` and `nftables`.
     - It runs with only `NET_ADMIN`, `net.ipv4.ip_forward=1`, and the volume `es-system-mesh-data` for its private key.
-    - It is connected to every EnclaveStack network with a fixed MAC per network (`02:65:73` and three bytes of the network's hash) and an address from its pool.
+    - It is connected to every EnclaveStack network with a fixed MAC per network (`02:65:73` and three bytes of the network's hash) and an address from its pool. The helper sets the MAC itself on every `apply` and on every start (v0.11): Docker ignores the one it is given when a container joins another network. A stand-in's MAC is fixed too, by network and address.
     - It publishes the tunnel port (51820/udp) on the machine's tunnel address.
     - It holds one WireGuard interface `es0` with a peer for every other online machine. A peer's allowed IPs are that machine's container addresses, one /32 each.
   - **Routing.** For every remote address, the mesh adds a /32 route over `es0` and a proxy neighbour entry on the network's interface, so local containers' ARP for it is answered by the mesh. No address is translated: the receiver sees the real source, and firewalls (ADR-021) match unchanged.
   - **Isolation.** The mesh's nftables table forwards only between `es0` and a network's interface when both source and destination are in that network's range. It clamps TCP MSS to the path, and drops everything else. Ranges never overlap (NET-01), so traffic can't cross networks. Nothing forwarded from `es0` leaves through an interface with internet, so `internet: false` holds (XNET-05).
   - **Stand-ins.** For every container on another machine, in every network, each machine runs a stand-in `es-standin-<hash>`: a container on that network with the remote container's address and aliases. Docker's DNS therefore answers `.internal` names and stable aliases with remote addresses, and the local engine never hands the address out. A stand-in runs `es-mesh standin`, which deletes its own copy of the address, points it at the mesh (route and permanent neighbour entry to the mesh's fixed MAC) and forwards whatever it receives. Docker announces a new endpoint's address even when told not to (spike, DAR-035); a neighbour that cached the stand-in still reaches the right machine. A stand-in has only `NET_ADMIN`, forwarding on and redirects off, and about 1 MiB of memory.
   - **Address pools.** With two or more machines, every container connected to a network takes an explicit address: the lowest free address of its machine's pool within its subnet. The table `address_pool (network, address, machine_id)` assigns each address to at most one machine. The control plane keeps at least eight free addresses (fewer in small subnets, never fewer than a placement needs) in each machine's pool for each subnet it uses. It passes the pools with the mesh configuration. A machine whose pool is empty waits with a transient error until it's topped up. When the second machine joins, the addresses the main machine already uses go into its pool first.
-  - **Mesh sync.** A loop in the reconciler builds the whole mesh configuration of each machine every 5 seconds, and at once after a placed resource's containers change. The configuration holds its peers, its pools, its stand-ins, and the default network's range. `Driver.ConfigureMesh` applies it whole and idempotently, as `ConfigureEdge` does. The router wraps `Started` (ADR-021), so a new revision's addresses are announced to every machine before its health check (XNET-07). `Driver.NetworkEndpoints` lists a machine's managed containers per network (name, address, aliases), which the sync reads.
+  - **Mesh sync.** A loop in the reconciler builds the whole mesh configuration of each machine every 5 seconds, and at once after a placed resource's containers change. The configuration holds its peers, its pools, its stand-ins, and the default network's range. `Driver.ConfigureMesh` applies it whole and idempotently, as `ConfigureEdge` does. The router wraps `Started` (ADR-021), so a new revision's addresses are announced to every machine before its health check (XNET-07). A job's or function's container is created, announced and only then started (v0.11). When a network is made, the configuration goes out again even if it didn't change, so every mesh joins it. `Driver.NetworkEndpoints` lists a machine's managed containers per network (name, address, aliases), which the sync reads.
   - **Keys.** `es-mesh` makes the machine's WireGuard key on first start and keeps it in its volume. The public key is reported by `info` and handed to the peers. Private keys never leave their machine.
 - **Consequences**:
   - **Engine contract:** the `Driver` gains `ConfigureMesh`, `MeshStatus` (peers and their last handshake, XNET-06) and `NetworkEndpoints`. `Placement` gains `Address` (an address to keep, ADR-047).
@@ -818,7 +818,7 @@ The decisions that shape how EnclaveStack works, numbered after ADR-001 and ADR-
   - **Catalogue.** The built-in catalogue (ADR-048) gains a category `public-access` with one template per way in. Each template's members are a credentials secret (a `secret` parameter) and a `tunnel`, with the app, mode and other settings as parameters. Installing it is a stack, as any template is.
   - **State.** For `cloudflare` and `quick`, the reconciler reads `http://<connector>:2000/ready` (`readyConnections`) through the probe helper (ADR-022); for `tailscale`, `ngrok` and `custom`, as above. The tunnel's `connection` is `connected` with at least one connection, or while a custom connector runs, else `reconnecting`. After 30 s without one the connector is restarted with the usual backoff. A public domain's `tunnelState` follows its tunnel's.
   - **Drift.** Every 10 minutes the reconciler reads each Cloudflare tunnel's routing rules and each public domain's DNS record and Access application. Anything different is put back. A tunnel that is gone at Cloudflare is `failed` until **Retry**.
-- **Consequences**: one small container per tunnel. A domain's change re-renders the edge, as today, and re-puts its tunnel's routing rules. Cloudflare sees decrypted traffic for Cloudflare tunnels, because it terminates TLS. That is the provider's model, and the relay (ADR-052) is the alternative. Free Universal SSL covers one level below the zone (`dev.galiaraa.com`, not `api.dev.galiaraa.com`), which PUB-05 reports.
+- **Consequences**: one small container per tunnel. A domain's change re-renders the edge, as today, and re-puts its tunnel's routing rules. Cloudflare sees decrypted traffic for Cloudflare tunnels, because it terminates TLS. That is the provider's model, and the relay (ADR-052) is the alternative. Free Universal SSL covers one level below the zone (`dev.example.com`, not `api.dev.example.com`), which PUB-05 reports.
 
 ## ADR-052 — Edge machines and relays: joining from the main machine, the mesh behind NAT, TCP passthrough
 - **Status**: Accepted (DAR-040, DAR-041) — built 2026-10-24, `L2-014` EDG-01 – EDG-06, TUN-03, PUB-03
@@ -834,7 +834,7 @@ The decisions that shape how EnclaveStack works, numbered after ADR-001 and ADR-
     The agent checks that MAC, which proves this is the right control plane, then switches to mutual TLS with its new identity. The code is spent in the control plane's transaction. After 5 failed proofs the agent stops listening and must be started again. From then on everything is as for any machine (ADR-042).
   - **The mesh behind NAT.** A machine's tunnel address may be empty: it can't be reached. In its mesh configuration, a peer with an address gets an `Endpoint`, and a peer without one doesn't. A machine with an empty address sends `PersistentKeepalive = 25` to every peer that has one. The edge machine therefore learns the home machine's current outside address from its packets (WireGuard roaming) and replies through the NAT. The main machine's tunnel address is empty unless the admin sets one. Machines that both have none still can't talk (EDG-05).
   - **The edge in the mesh.** An edge machine peers only with the main machine; other machines never hear of it. It is on the default network only. Its peer entry and stand-in name only the edge proxy, and the main machine's entry for it names only its relays' addresses. On the main machine, the mesh helper's nftables chain accepts new connections from those addresses only to the edge proxy's relay listener ports (`address . port` pairs) and drops everything else from them. A compromised edge machine therefore can't reach an app, a database or the gate directly; it reaches what visitors reach, through the same gate.
-  - **The relay.** For each relay tunnel, the edge machine runs `es-relay-<12 hex>`, HAProxy (the image of ADR-022) in TCP mode. It publishes ports 80 and 443 on `0.0.0.0` of the edge machine and is connected to the default network `enclave` with an address from the edge machine's pool. It sends each connection, with `send-proxy-v2`, to the edge proxy's relay listeners at the edge proxy's address on `enclave`. That address is reached over the mesh: the edge machine gets a stand-in for the edge proxy (ADR-045). HAProxy checks the listeners every 5 s, and its state is the tunnel's.
+  - **The relay.** For each relay tunnel, the edge machine runs `es-relay-<12 hex>`, HAProxy (the image of ADR-022) in TCP mode. It publishes ports 80 and 443 on `0.0.0.0` of the edge machine and is connected to the default network `enclave` with an address from the edge machine's pool. It sends each connection, with `send-proxy-v2`, to the edge proxy's relay listeners at the edge proxy's address on `enclave`. That address is reached over the mesh: the edge machine gets a stand-in for the edge proxy (ADR-045). HAProxy checks the listeners every 2 s, and every 500 ms while they are down, because it closes visitors' connections until a check passes. Its state is the tunnel's. It is ready once its log says both ports reach the edge proxy (v0.11): HAProxy starts with its servers down (`init-state down`), and the mesh sync runs as soon as the relay has an address. A certificate asked for earlier would fail, and the edge proxy tries again only after a minute.
   - **The edge proxy's relay listeners.** Each relay tunnel gets a pair of servers on ports from 12000 up: HTTP and HTTPS, both wrapped in Caddy's `proxy_protocol` listener with only the relay's address allowed, both bound to the edge's address on `enclave`. Their routes are exactly that tunnel's public domains, then the fixed 404. TLS ends here, at home, with the certificates of ADR-015 and ADR-024. HTTP-01 works because port 80 is relayed, and DNS-01 works with a zone (whether Caddy answers HTTP-01 on the relay server is checked in the spike). The visitor's address comes from the PROXY header (PUB-07).
   - **DNS.** A public domain on a relay with a zone writes an `A` record to the edge machine's public address (its `address`), owned by the domain, at any DNS provider.
 - **Consequences**: the rented server holds an agent identity, a mesh key and nothing else. No certificate key, secret or decrypted byte ever reaches it (EDG-04). Its compromise lets an attacker drop or delay traffic, or read encrypted bytes, and nothing more. Every request crosses the WireGuard link: throughput is that of the home upload, measured in `L5-003`. The edge machine needs inbound 80, 443, 7071 and 51820/udp open.
@@ -842,7 +842,7 @@ The decisions that shape how EnclaveStack works, numbered after ADR-001 and ADR-
 ## ADR-053 — The gate: the edge proxy asks the control plane's gate listener
 - **Status**: Accepted (DAR-042; the spike passed: Caddy's `reverse_proxy` to `/check` with `handle_response`, proven on real Docker and through a live quick link) — built 2026-10-24, `L2-014` GATE-01 – GATE-09
 - **Decision**:
-  - **The gate listener.** The control plane serves `internal/gate` on a second listener, `--gate-listen`, whose default is the address the edge container can reach and nothing outside the computer can: on Docker Desktop, `127.0.0.1:7172`, reached from containers as `host.docker.internal:7172`; on Linux, the host's address on the default network's bridge. The spike confirms both. It serves only `GET /check`, `GET` and `POST /.enclave/gate/signin`, `POST /.enclave/gate/signout` and the sign-in page's assets. Everything else is 404. Every request must carry `X-Enclave-Edge-Key`, a random value made at first start, sealed in the store and rendered into the edge configuration, which is written with mode 0600 (as ADR-024). So only the edge proxy can use the listener, and the visitor addresses it passes on can be trusted for rate limits.
+  - **The gate listener.** The control plane serves `internal/gate` on a second listener, `--gate-listen`, whose default is the address the edge container can reach and nothing outside the computer can: on a Mac (Docker Desktop and Colima forward `host.docker.internal` to its loopback) and with Docker Desktop on Linux, `127.0.0.1:7172`, reached from containers as `host.docker.internal:7172`; on Linux, the host's address on the default network's bridge. The spike confirms both. It serves only `GET /check`, `GET` and `POST /.enclave/gate/signin`, `POST /.enclave/gate/signout` and the sign-in page's assets. Everything else is 404. Every request must carry `X-Enclave-Edge-Key`, a random value made at first start, sealed in the store and rendered into the edge configuration, which is written with mode 0600 (as ADR-024). So only the edge proxy can use the listener, and the visitor addresses it passes on can be trusted for rate limits.
   - **Routes for a gated host** (on its tunnel's listener), in order:
     1. remove every `X-Enclave-*` request header;
     2. open paths go to the app;
@@ -934,6 +934,101 @@ The decisions that shape how EnclaveStack works, numbered after ADR-001 and ADR-
 - **Decision**: a new condition type, `event`, with `resources` (1–20 references) and `events` (1–20 of `api.NotifiableEvents`). In each cycle, the monitor reads `resource_events` with `id` above the alert's cursor, for those resources and types, up to 100 rows. It queues one notification per row to each channel (`event: "event"`, with the resource, the type, the message and the time) and moves the cursor in the same transaction. The cursor is the alert's row in `alert_cursors`. When the alert is made, changed or turned on, the cursor starts at the newest event id (EVN-03). An event alert has no state other than `ok` and `disabled`, and `repeatMinutes` must be 0.
 - **Consequences**: a notification follows its event within one monitor interval (30 s by default). Events are kept 500 per resource, so a burst bigger than that between cycles loses the oldest, which is acceptable for notifications.
 
+## ADR-061 — A cache is evicting or durable
+- **Status**: Accepted — 2026-12-25, `L2-017` RED-01 – RED-03
+- **Context**: every cache ran with `allkeys-lru`. A product that keeps queues, sessions, locks or event streams in Redis loses some of them silently when memory runs out.
+- **Decision**: `mode` is `cache` or `durable`, which sets `maxmemory-policy` to `allkeys-lru` or `noeviction`. Redis's other six policies aren't offered: they need knowledge of which keys expire, and no requirement asks for them. The memory limit stays in both modes, so a full durable cache refuses writes with a clear error instead of being killed by the kernel.
+- **Consequences**: the default is unchanged. Changing the mode is a normal spec change: the container is replaced and the data comes back from the append-only file.
+
+## ADR-062 — Registry credentials are resolved by the reconciler and used where the image is pulled
+- **Status**: Accepted — 2026-12-25, `L2-017` REG-01 – REG-06
+- **Decision**: the reconciler reads the secret and hands `registry.Credentials` to the driver with the rest of a resource's input. The driver turns it into a sign-in only when it really pulls (`internal/registry`). For ECR that is one signed `GetAuthorizationToken` call per pull, using the signer Route 53 and Secrets Manager already share.
+- **Why not sign in earlier**: an ECR sign-in lasts 12 hours and needs AWS to answer. Resolving it on every reconcile would stop EnclaveStack restarting a container whose image is already on the machine while AWS or the internet is down.
+- **Consequences**: another machine's agent gets the credentials over the mutual-TLS channel, as it already gets secret environment values, and keeps nothing. An image already on a machine is used without signing in, so the credentials decide who can pull an image and not who can run a cached one (`L3-006` §15).
+
+## ADR-063 — Before-deploy runs inside the driver's rollout
+- **Status**: Accepted — 2026-12-25, `L2-017` BFD-01 – BFD-06
+- **Decision**: the Docker driver runs the command in one container, after the pull and before it stops or starts anything. Only the driver knows that a new revision is really needed, and which image was just pulled. Running it as a job from the reconciler would need both facts twice, and a moved tag could run a different image from the one deployed.
+- The container has the app's resource label and no revision label. So firewalls that name the app as a source let it through, an interrupted one is removed by the next attempt, and it can never be taken for a revision. It has no restart policy and no published port, and doesn't answer for the app's name.
+- A container is created, connected and given its firewall rules before its command starts doing work: the driver starts it, then runs the same hook new revisions get. A command that connects in its first moments should retry, as any program that starts beside its database should.
+- **Consequences**: at-least-once, because an interrupted deploy starts again. `OperationTimeout` grows from 30 to 60 minutes: pull (10) + before-deploy (≤ 30) + health (≤ 15) + switch.
+
+## ADR-064 — Control-plane backups use the backup machinery and `age`
+- **Status**: Accepted — 2026-12-25, `L2-017` CPB-01 – CPB-05
+- **Context**: with one machine and no standby, a dead disk loses every secret and setting. The standby's copy (ADR-057) already packs the database and the master key consistently, and backups already have schedules, retention, runs and alerts.
+- **Decision**:
+  - A fourth backup source, `controlPlane`, whose dump is the standby's archive. It is always encrypted, with a passphrase in the `age` format (DAR-048). Any other backup can name the same kind of secret.
+  - The archive opens every secret of every project, so the backup and its passphrase secret belong to the machine's admins, whatever project they are in. Only other backups can name that secret, as their own passphrase, which reveals nothing; an app's `secretEnv` would hand it to an editor.
+  - It is restored by a command on a stopped, empty machine, not through the API.
+  - The passphrase is read again for each run. Changing it doesn't re-encrypt older backups: they need the one they were made with.
+- **Consequences**: the restored control plane knows its databases, and their containers and volumes aren't on the new machine. It makes them again, empty; their data comes from their own backups, whose runs are in the restored database. Keep both outside the machine.
+
+## ADR-065 — A bucket can stand for one outside EnclaveStack
+- **Status**: Accepted — 2026-12-25, `L2-017` EXB-01, EXB-02
+- **Context**: a product's media often stays in S3 while its apps move. Each consumer of a bucket already goes through one place that turns a bucket into an address and keys.
+- **Decision**:
+  - `BucketSpec.external` has the shape of a backup's external S3. That one place returns the outside address and keys, so browsing, backups, log exports, transcoders and triggers work without knowing.
+  - The engine is never called for it. Forgetting it can't touch the bucket.
+  - Bucket access hands out the secret's own keys. EnclaveStack doesn't promise a level it can't enforce, and one program can't have two sets of AWS variables.
+- **Consequences**: a trigger or a transcoder that watches an outside bucket lists it every few seconds, which its owner pays for (the user guide gives the numbers).
+
+## ADR-066 — An environment is one project, one environment writes at a time
+- **Status**: Accepted — 2026-12-25, `L2-017` ENV-01 – ENV-08
+- **Context**: a product runs in several places and one command should turn a place on or off, copy its data, or move the live one. Servers don't know each other, and one may be at home behind NAT.
+- **Decision**:
+  - The **CLI** joins servers: it applies an app file through the public API, and pipes a copy from one server to the other, so only it must reach both.
+  - The **server** does what must be safe without the CLI: a project's state, the refusal to overwrite live data, the safety copy, the check of the contents and the way back.
+  - Being off is a **phase**, `stopped`, not a flag: everything that acts already acts only on `ready` resources.
+  - A copy is a dump (ADR-018) with its contents counted and hashed, not a copy of volumes: it works between processor types and to newer engine versions, and it can be checked.
+  - Masking happens on the source, before the data leaves.
+- **Alternatives**: a stack for each environment (ADR-048) hides its members, so they couldn't be backed up, copied or changed one by one. Copying through a shared S3 bucket needs an account and stores the data a third time. Replication: DAR-047.
+- **Consequences**: a switch pauses the product for as long as the copy takes. The CLI's network carries the data. A copy needs free space on both machines.
+
+## ADR-067 — A variable can contain a secret
+- **Status**: Accepted — 2026-12-25, `L2-017` ENV-10
+- **Context**: most products read one address with the password in it (`DATABASE_URL`). EnclaveStack makes a database's password and keeps it in a secret, so nobody could write that address without copying the password into a second secret by hand, for each environment and again after each change.
+- **Decision**: `$(KEY)` in a value of `env` is filled from the same resource's `secretEnv` when a container starts. The syntax and its rules are those of Kubernetes, limited to secret variables: other names stay as they are.
+- **Alternatives**: a second managed secret with the whole address fits one format, and products differ (`postgres://`, `jdbc:`, a query string). A template field on secrets is one more thing to learn, and hides which password it follows.
+- **Consequences**: an existing `env` value with `$(KEY)`, where `KEY` is in the same resource's `secretEnv`, changes meaning; `$$(KEY)` keeps the text. The secret also shows in the container's environment, as `secretEnv` always did.
+
+## ADR-068 — Each new project has a network of its own
+- **Status**: Accepted — 2026-12-26, `L2-018` ISO-01 – ISO-07
+- **Context**: every resource without a `network` joined one engine network, whatever its project. Projects separate names, secrets and people, so users expect them to separate traffic too.
+- **Decision**:
+  - The table `project_networks` has a row for every project made from now on, with its range. A resource there without a `network` is placed in the engine network `es-net-_project.<project>`. No resource can have that name, because names can't contain an underscore.
+  - It is an ordinary managed network to the drivers, the mesh and the system services. The drivers needed no change, and an agent of the same version makes it as any other.
+  - The control plane picks a /22 from 10.200.0.0/14 that overlaps no other EnclaveStack network. If the engine refuses the range, it tries the next.
+  - It is made when the first resource is placed, repaired by the drift check, and removed by it once the project is gone.
+- **Alternatives**: a visible network resource per project would count in lists, block deleting the project, and appear as unknown to OpenTofu. Firewall rules between projects on one network depend on rules being loaded in time.
+- **Consequences**: an app that reached another project's resource by its private name can't any more when either project is new. `default` and older projects still share one network. On a Mac, containers can reach ports published on the Mac's own loopback address through Docker Desktop's or Colima's host address; there, passwords are what protects a published database.
+
+## ADR-069 — Limits and permissions of containers
+- **Status**: Accepted — 2026-12-26, `L2-018` LIM-01 – LIM-07
+- **Context**: containers had a memory limit only.
+- **Decision**:
+  - `cpus` is a hard limit per container, and unset by default: a fixed default would waste an idle machine. Fairness comes from weights: 1024 for apps, 2048 for data and system services. The driver lowers a limit above the engine's processors to what it has, because Docker refuses it.
+  - At most 2,048 processes for apps, jobs and functions, and 8,192 for data services, which use many threads. These aren't settings.
+  - Every container has `no-new-privileges`, and loses `NET_RAW`, `MKNOD`, `SETFCAP` and `SETPCAP`. `CHOWN`, `SETUID`, `SETGID` and the others stay, because the official images start as root and change user.
+  - `dockerPermissions` gives an app, job or function Docker's defaults back. It never gives more than those.
+- **Consequences**: `sudo` and other set-user-ID programs fail in a container without the setting. A new container gets all this; a running one keeps what it has until its next deploy.
+
+## ADR-070 — A keeper holds every volume
+- **Status**: Accepted — 2026-12-26, `L2-018` DAT-01
+- **Context**: measured on Docker 29.5: `docker system prune --all` removes stopped containers and keeps volumes; `docker volume prune --all` removes every volume that no container uses. Run one after the other while a project is stopped, they delete its databases.
+- **Decision**: `es-system-keeper-<hash>`, an idle container, mounts every EnclaveStack volume of its machine read-only. A volume of a running container is never pruned. It has no network, no capabilities, a read-only root and an unprivileged user. Mounts are fixed when a container is made, so a change makes the new keeper first and removes the old one after it. To delete a volume, the driver first replaces the keeper by one without it. The same clean-up removes images nothing uses, so the driver asks Docker for its own helper images (firewall, mesh, VM link) every time and builds a missing one again, and an app from Git is built again from the commit it served.
+- **Alternatives**: a stopped container is removed by the first command. Host folders in place of volumes are slow on a Mac and need host mounts, which `L3-006` §2 rules out. Warning in the documentation protects nobody.
+- **Consequences**: one more container of about 0.5 MB. `docker volume rm` answers "volume is in use". Removing containers by force and then the volumes still deletes them.
+
+## ADR-071 — Data that disappeared is not replaced by nothing
+- **Status**: Accepted — 2026-12-26, `L2-018` DAT-02 – DAT-05
+- **Context**: the drift check restores a missing runtime. For a database without its volume that meant a new, empty one with the phase `ready`.
+- **Decision**:
+  - The table `kept_data` names the resources that have been ready with data on their machine. For these the reconciler sets `EnsureInput.HasData`, and the driver refuses to make a missing volume. The error is permanent and becomes the resource's message.
+  - The action `start-empty` removes the row and reconciles. All buckets of a machine share one volume, so for a bucket it covers all of them.
+  - Restoring a control plane on an empty machine, and a standby taking over from a lost main machine, clear the rows of what was there: making those again is what the owner asked for.
+  - In a live project, the service refuses to delete what holds data (`409 PROJECT_LIVE`).
+- **Consequences**: apps that use the database stay as they are and report their own errors until the owner chooses.
+
 ## Version history
 
 | Version | Date | Author | Summary of changes |
@@ -967,3 +1062,7 @@ The decisions that shape how EnclaveStack works, numbered after ADR-001 and ADR-
 | v19 | 2026-10-25 | Soupler | ADR-054: releases built by `cmd/release`, signed keyless with cosign, published on a `v*` tag with a Homebrew tap, an install script and a server image (issue #3) |
 | v20 | 2026-10-26 | Soupler | ADR-055 – ADR-060 for v0.10: functions, previews, the standby control plane, database TLS and setup scripts, volume backups, event alerts (`L2-016`) |
 | v21 | 2026-10-27 | Soupler | ADR-037: buckets after the newest rollup are read from points; ADR-057: Last copy is when the copy was taken, and a change during a copy is copied again |
+| v22 | 2026-12-25 | Soupler | ADR-061 – ADR-067 for portable environments: cache modes, registry credentials, before-deploy, control-plane backups, outside buckets, environments (accepted; `L2-017`) |
+| v23 | 2026-12-26 | Soupler | ADR-052: a relay checks every 500 ms while the home side is down; ADR-053: the gate listens on loopback on every Mac, Colima included |
+| v24 | 2026-12-26 | Soupler | ADR-068 – ADR-071: a network per project, limits and permissions, the keeper of volumes, missing data (`L2-018`); ADR-045: the mesh sets its own hardware addresses, and a run is announced before it starts |
+| v25 | 2026-12-27 | Soupler | ADR-052: when a relay is ready |

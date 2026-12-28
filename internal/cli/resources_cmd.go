@@ -295,7 +295,7 @@ func (a *app) delete(ctx context.Context, kind api.Kind, name string, yes, wait 
 		return err
 	}
 	warning := fmt.Sprintf("Delete the %s %s?", kind, name)
-	if kind == api.KindDatabase || kind == api.KindCache || kind == api.KindBucket {
+	if kind.KeepsData() {
 		warning = fmt.Sprintf("Delete the %s %s and all of its data? This cannot be undone.", kind, name)
 	}
 	if kind == api.KindBackup {
@@ -470,6 +470,8 @@ func (a *app) create(ctx context.Context, kind api.Kind, name string, spec any, 
 	if !wait {
 		fmt.Fprintf(a.io.Err, "Creating %s %s. Follow it with: enclave get %s %s\n", kind, name, kind, name)
 	}
+	a.placed(ctx, c, r)
+	a.warnMemory(ctx, c)
 	return a.finish(ctx, c, r, wait)
 }
 
@@ -490,6 +492,8 @@ func (a *app) update(ctx context.Context, kind api.Kind, name string, patch map[
 	if err != nil {
 		return err
 	}
+	a.placed(ctx, c, r)
+	a.warnMemory(ctx, c)
 	return a.finish(ctx, c, r, wait)
 }
 
@@ -546,40 +550,48 @@ func (a *app) dbCmd() *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return a.action(cmd.Context(), api.KindDatabase, args[0], api.ActionRestart, restartWait)
 		}}
-	cmd.AddCommand(create, update, restart)
+	cmd.AddCommand(create, update, restart, a.dbDumpCmd(), a.dbLoadCmd())
 	return cmd
 }
 
 func (a *app) cacheCmd() *cobra.Command {
 	cmd := a.kindCmd(api.KindCache, "cache", []string{"caches"}, "Redis caches")
 	var mem int
+	var mode string
 	var wait bool
 	var cp placementFlags
 	create := &cobra.Command{
 		Use: "create NAME", Short: "Create a Redis cache", Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return a.create(cmd.Context(), api.KindCache, args[0], api.CacheSpec{Engine: api.CacheEngine, Version: api.CacheVersion, MaxMemoryMiB: mem,
+			return a.create(cmd.Context(), api.KindCache, args[0], api.CacheSpec{Engine: api.CacheEngine, Version: api.CacheVersion, MaxMemoryMiB: mem, Mode: mode,
 				Network: cp.network, Subnet: cp.subnet, Placed: cp.placed()}, wait)
 		},
 	}
+	modeHelp := "cache: evict the least recently used keys when full; durable: evict nothing and refuse writes when full (for queues, sessions and locks)"
+	create.Flags().StringVar(&mode, "mode", api.CacheModeCache, modeHelp)
 	create.Flags().IntVar(&mem, "max-memory", api.CacheMemoryDefault, "max memory in MiB (64–4096)")
 	create.Flags().BoolVar(&wait, "wait", false, "wait until ready")
 	cp.bind(create)
 	var umem int
+	var umode string
 	var uwait bool
 	var up placementFlags
 	update := &cobra.Command{
-		Use: "update NAME", Short: "Change a cache's max memory or network", Args: cobra.ExactArgs(1),
+		Use: "update NAME", Short: "Change a cache's mode, max memory or network (its data is kept)", Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			patch := map[string]any{}
 			if cmd.Flags().Changed("max-memory") {
 				patch["maxMemoryMiB"] = umem
+			}
+			if cmd.Flags().Changed("mode") {
+				patch["mode"] = umode
 			}
 			up.patch(cmd.Flags().Changed, patch)
 			return a.update(cmd.Context(), api.KindCache, args[0], patch, uwait)
 		},
 	}
 	up.bind(update)
+	update.Flags().StringVar(&umode, "mode", "", modeHelp)
 	update.Flags().IntVar(&umem, "max-memory", 0, "max memory in MiB (64–4096)")
 	update.Flags().BoolVar(&uwait, "wait", false, "wait until ready")
 	restart := &cobra.Command{Use: "restart NAME", Short: "Restart a cache", Args: cobra.ExactArgs(1),
@@ -593,30 +605,69 @@ func (a *app) cacheCmd() *cobra.Command {
 func (a *app) bucketCmd() *cobra.Command {
 	cmd := a.kindCmd(api.KindBucket, "bucket", []string{"buckets"}, "S3-compatible buckets")
 	var versioning, wait bool
+	var ext api.S3Destination
 	create := &cobra.Command{
-		Use: "create NAME", Short: "Create a bucket", Args: cobra.ExactArgs(1),
+		Use: "create NAME [--external-endpoint URL --external-bucket B --external-credentials SECRET]", Short: "Create a bucket, or use one outside EnclaveStack", Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return a.create(cmd.Context(), api.KindBucket, args[0], api.BucketSpec{Versioning: versioning}, wait)
+			spec := api.BucketSpec{Versioning: versioning}
+			if ext != (api.S3Destination{}) {
+				spec.External = &ext
+			}
+			return a.create(cmd.Context(), api.KindBucket, args[0], spec, wait)
 		},
 	}
+	create.Flags().StringVar(&ext.Endpoint, "external-endpoint", "", "use a bucket outside EnclaveStack: its endpoint, e.g. https://s3.eu-central-1.amazonaws.com")
+	create.Flags().StringVar(&ext.Bucket, "external-bucket", "", "the outside bucket's name there")
+	create.Flags().StringVar(&ext.Region, "external-region", "", "the outside bucket's region (default: the one in an Amazon endpoint)")
+	create.Flags().StringVar(&ext.CredentialsSecret, "external-credentials", "", `secret holding {"accessKey","secretKey"} for the outside bucket`)
 	create.Flags().BoolVar(&versioning, "versioning", false, "keep old versions of objects")
 	create.Flags().BoolVar(&wait, "wait", false, "wait until ready")
 	var uver, uwait bool
+	var ucreds string
 	update := &cobra.Command{
-		Use: "update NAME", Short: "Turn versioning on or off", Args: cobra.ExactArgs(1),
+		Use: "update NAME", Short: "Turn versioning on or off, or use other credentials for an outside bucket", Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			patch := map[string]any{}
 			if cmd.Flags().Changed("versioning") {
 				patch["versioning"] = uver
 			}
+			if cmd.Flags().Changed("external-credentials") {
+				d, err := a.outsideBucket(cmd.Context(), args[0])
+				if err != nil {
+					return err
+				}
+				d.CredentialsSecret = ucreds
+				patch["external"] = d
+			}
 			return a.update(cmd.Context(), api.KindBucket, args[0], patch, uwait)
 		},
 	}
 	update.Flags().BoolVar(&uver, "versioning", false, "keep old versions of objects")
+	update.Flags().StringVar(&ucreds, "external-credentials", "", "another secret for an outside bucket")
 	update.Flags().BoolVar(&uwait, "wait", false, "wait until ready")
 	cmd.AddCommand(create, update)
 	cmd.AddCommand(a.bucketObjectCmds()...)
 	return cmd
+}
+
+// outsideBucket reads where an outside bucket lives, to change its credentials and nothing else.
+func (a *app) outsideBucket(ctx context.Context, name string) (api.S3Destination, error) {
+	c, err := a.client()
+	if err != nil {
+		return api.S3Destination{}, err
+	}
+	r, err := a.find(ctx, c, api.KindBucket, name)
+	if err != nil {
+		return api.S3Destination{}, err
+	}
+	var s api.BucketSpec
+	if err := json.Unmarshal(r.Spec, &s); err != nil {
+		return api.S3Destination{}, err
+	}
+	if s.External == nil {
+		return api.S3Destination{}, usagef("the bucket %s is in EnclaveStack, which makes its credentials", name)
+	}
+	return *s.External, nil
 }
 
 func (a *app) domainCmd() *cobra.Command {
@@ -718,6 +769,7 @@ func (a *app) domainCmd() *cobra.Command {
 
 // jobFlags are shared by job create and job update.
 type jobFlags struct {
+	limits                                 limitFlags
 	schedule, zone, target, image, overlap string
 	timeout                                time.Duration
 	memory                                 int
@@ -726,6 +778,7 @@ type jobFlags struct {
 	place                                  placementFlags
 	volumes                                []string
 	buckets                                []string
+	imageCreds                             string
 }
 
 func (f *jobFlags) bind(cmd *cobra.Command) {
@@ -733,9 +786,11 @@ func (f *jobFlags) bind(cmd *cobra.Command) {
 	cmd.Flags().StringVar(&f.zone, "time-zone", "", "IANA time zone for the schedule, e.g. Asia/Kolkata (default: the machine's)")
 	cmd.Flags().StringVar(&f.target, "app", "", "run with this app's image and environment")
 	cmd.Flags().StringVar(&f.image, "image", "", "run this image instead of an app's")
+	bindImageCredentials(cmd, &f.imageCreds)
 	cmd.Flags().StringVar(&f.overlap, "overlap", "", "forbid (default: skip a run while one is going) or allow")
 	cmd.Flags().DurationVar(&f.timeout, "run-timeout", 0, "stop a run after this long (1s–24h, default 1h)")
 	cmd.Flags().IntVar(&f.memory, "memory", 0, "memory limit in MiB (64–16384, default 256)")
+	f.limits.bind(cmd)
 	cmd.Flags().StringArrayVar(&f.env, "env", nil, "environment variable KEY=VALUE (repeatable)")
 	cmd.Flags().StringArrayVar(&f.secretEnv, "secret-env", nil, "environment variable from a secret KEY=SECRET_NAME (repeatable)")
 	cmd.Flags().BoolVar(&f.wait, "wait", false, "wait until ready")
@@ -763,6 +818,61 @@ func parseBuckets(list []string) ([]api.BucketGrant, error) {
 		out = append(out, api.BucketGrant{Bucket: name, Access: level})
 	}
 	return out, nil
+}
+
+// bindImageCredentials adds --image-credentials to app, job and function commands (CLI-66).
+func bindImageCredentials(cmd *cobra.Command, v *string) {
+	cmd.Flags().StringVar(v, "image-credentials", "", `secret a private image is pulled with, holding {"username","password"}, or {"accessKey","secretKey"} for Amazon ECR ("" on update for none)`)
+}
+
+// orNil is a patch's value for a text flag: "" clears the field.
+func orNil(v string) any {
+	if v == "" {
+		return nil
+	}
+	return v
+}
+
+// beforeDeployFlags are an app's before-deploy step (CLI-67, ADR-063).
+type beforeDeployFlags struct {
+	command []string
+	timeout time.Duration
+	image   string
+}
+
+func (b *beforeDeployFlags) bind(cmd *cobra.Command) {
+	cmd.Flags().StringArrayVar(&b.command, "before-deploy", nil, `argument of a command that must succeed before each new revision starts, such as a migration (repeatable, one argument each; "" on update for none)`)
+	cmd.Flags().DurationVar(&b.timeout, "before-deploy-timeout", 0, "stop the before-deploy command after this long (1s–30m, default 10m)")
+	cmd.Flags().StringVar(&b.image, "before-deploy-image", "", "image the before-deploy command runs in (default: the new revision's)")
+}
+
+var beforeDeployFlagNames = []string{"before-deploy", "before-deploy-timeout", "before-deploy-image"}
+
+// step merges the flags into cur, an app's present step (nil on create). A nil result means none.
+func (b *beforeDeployFlags) step(changed func(string) bool, cur *api.BeforeDeploy) (*api.BeforeDeploy, error) {
+	if !anyChanged(changed, beforeDeployFlagNames) {
+		return cur, nil
+	}
+	if changed("before-deploy") && len(b.command) == 1 && b.command[0] == "" {
+		return nil, nil
+	}
+	out := api.BeforeDeploy{}
+	if cur != nil {
+		out = *cur
+	}
+	if changed("before-deploy") {
+		out.Command = b.command
+	}
+	if changed("before-deploy-timeout") {
+		out.TimeoutSeconds = int(b.timeout.Seconds())
+	}
+	if changed("before-deploy-image") {
+		out.Image = b.image
+	}
+	if len(out.Command) == 0 {
+		return nil, usagef("--before-deploy-timeout and --before-deploy-image go with --before-deploy")
+	}
+	return &out, nil
 }
 
 // bindVolumes adds --volume to app and job commands (CLI-26).
@@ -794,8 +904,8 @@ func (a *app) jobCmd() *cobra.Command {
 				return err
 			}
 			spec := api.JobSpec{Schedule: cf.schedule, TimeZone: cf.zone, App: cf.target, Image: cf.image, Command: args[1:], Env: env,
-				SecretEnv: senv, TimeoutSeconds: int(cf.timeout.Seconds()), Overlap: cf.overlap, MemoryMiB: cf.memory, Network: cf.place.network, Subnet: cf.place.subnet, Placed: cf.place.placed(),
-				Volumes: mounts, BucketAccess: buckets}
+				SecretEnv: senv, TimeoutSeconds: int(cf.timeout.Seconds()), Overlap: cf.overlap, MemoryMiB: cf.memory, ContainerLimits: cf.limits.limits(), Network: cf.place.network, Subnet: cf.place.subnet, Placed: cf.place.placed(),
+				Volumes: mounts, BucketAccess: buckets, ImageCredentialsSecret: cf.imageCreds}
 			return a.create(cmd.Context(), api.KindJob, args[0], spec, cf.wait)
 		},
 	}
@@ -807,9 +917,9 @@ func (a *app) jobCmd() *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			patch := map[string]any{}
 			ch := cmd.Flags().Changed
-			for flag, key := range map[string]string{"schedule": "schedule", "time-zone": "timeZone", "app": "app", "image": "image", "overlap": "overlap"} {
+			for flag, key := range map[string]string{"schedule": "schedule", "time-zone": "timeZone", "app": "app", "image": "image", "overlap": "overlap", "image-credentials": "imageCredentialsSecret"} {
 				if ch(flag) {
-					v := map[string]string{"schedule": uf.schedule, "time-zone": uf.zone, "app": uf.target, "image": uf.image, "overlap": uf.overlap}[flag]
+					v := map[string]string{"schedule": uf.schedule, "time-zone": uf.zone, "app": uf.target, "image": uf.image, "overlap": uf.overlap, "image-credentials": uf.imageCreds}[flag]
 					if v == "" {
 						patch[key] = nil
 					} else {
@@ -823,6 +933,7 @@ func (a *app) jobCmd() *cobra.Command {
 			if ch("memory") {
 				patch["memoryMiB"] = uf.memory
 			}
+			uf.limits.patch(ch, patch)
 			if ch("env") {
 				env, err := parsePairs("env", uf.env)
 				if err != nil {
@@ -971,23 +1082,25 @@ func (a *app) runsCmd(kind api.Kind) *cobra.Command {
 }
 
 func (a *app) backupCmd() *cobra.Command {
-	cmd := a.kindCmd(api.KindBackup, "backup", []string{"backups"}, "Backups: scheduled dumps of a database or cache, with restore")
+	cmd := a.kindCmd(api.KindBackup, "backup", []string{"backups"}, "Backups: scheduled copies of a database, cache, volume or this control plane, with restore")
 	type flags struct {
-		source, volume, bucket, endpoint, region, s3bucket, creds, prefix, schedule, zone string
-		keep, keepDays                                                            int
-		timeout                                                                   time.Duration
-		wait                                                                      bool
+		source, volume, bucket, endpoint, region, s3bucket, creds, prefix, schedule, zone, passphrase string
+		keep, keepDays                                                                                int
+		timeout                                                                                       time.Duration
+		wait, controlPlane                                                                            bool
 	}
 	bind := func(c *cobra.Command, f *flags, withSource bool) {
 		if withSource {
 			c.Flags().StringVar(&f.source, "source", "", "what to back up: database/NAME, cache/NAME or volume/NAME")
 			c.Flags().StringVar(&f.volume, "volume", "", "back up this filesystem volume's files (the same as --source volume/NAME)")
+			c.Flags().BoolVar(&f.controlPlane, "control-plane", false, "back up EnclaveStack itself: its database and master key (needs --encryption-secret)")
 		}
 		c.Flags().StringVar(&f.bucket, "bucket", "", "store backups in this EnclaveStack bucket")
 		c.Flags().StringVar(&f.endpoint, "s3-endpoint", "", "or in external S3: endpoint, e.g. https://s3.eu-central-1.amazonaws.com")
 		c.Flags().StringVar(&f.region, "s3-region", "", "external S3 region")
 		c.Flags().StringVar(&f.s3bucket, "s3-bucket", "", "external S3 bucket")
 		c.Flags().StringVar(&f.creds, "s3-credentials", "", `secret holding {"accessKey","secretKey"} for external S3`)
+		c.Flags().StringVar(&f.passphrase, "encryption-secret", "", "secret holding the passphrase to encrypt backups with (12 characters or more)")
 		c.Flags().StringVar(&f.prefix, "prefix", "", "object key prefix (default enclave-backups)")
 		c.Flags().StringVar(&f.schedule, "schedule", "", `cron schedule (default "0 3 * * *")`)
 		c.Flags().StringVar(&f.zone, "time-zone", "", "IANA time zone for the schedule")
@@ -1004,7 +1117,7 @@ func (a *app) backupCmd() *cobra.Command {
 	}
 	var cf flags
 	create := &cobra.Command{
-		Use: "create NAME (--source database/NAME|cache/NAME | --volume NAME) (--bucket BUCKET | --s3-endpoint URL --s3-bucket B --s3-credentials SECRET)", Short: "Back up a database, cache or filesystem volume on a schedule",
+		Use: "create NAME (--source database/NAME|cache/NAME | --volume NAME | --control-plane) (--bucket BUCKET | --s3-endpoint URL --s3-bucket B --s3-credentials SECRET)", Short: "Back up a database, cache, filesystem volume or this control plane on a schedule",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if cf.volume != "" {
@@ -1016,6 +1129,10 @@ func (a *app) backupCmd() *cobra.Command {
 			kind, name, ok := strings.Cut(cf.source, "/")
 			var src api.BackupSource
 			switch {
+			case cf.controlPlane && cf.source != "":
+				return usagef("use --control-plane alone, without --source or --volume")
+			case cf.controlPlane:
+				src.ControlPlane = true
 			case ok && kind == "database":
 				src.Database = name
 			case ok && kind == "cache":
@@ -1023,10 +1140,10 @@ func (a *app) backupCmd() *cobra.Command {
 			case ok && kind == "volume":
 				src.Volume = name
 			default:
-				return usagef("--source takes database/NAME, cache/NAME or volume/NAME")
+				return usagef("--source takes database/NAME, cache/NAME or volume/NAME; for EnclaveStack itself, use --control-plane")
 			}
 			spec := api.BackupSpec{Source: src, Destination: dest(&cf), Prefix: cf.prefix,
-				Schedule: cf.schedule, TimeZone: cf.zone, Keep: cf.keep, KeepDays: cf.keepDays, TimeoutSeconds: int(cf.timeout.Seconds())}
+				Schedule: cf.schedule, TimeZone: cf.zone, Keep: cf.keep, KeepDays: cf.keepDays, TimeoutSeconds: int(cf.timeout.Seconds()), EncryptionSecret: cf.passphrase}
 			return a.create(cmd.Context(), api.KindBackup, args[0], spec, cf.wait)
 		},
 	}
@@ -1047,6 +1164,12 @@ func (a *app) backupCmd() *cobra.Command {
 			}
 			if ch("run-timeout") {
 				patch["timeoutSeconds"] = int(uf.timeout.Seconds())
+			}
+			if ch("encryption-secret") { // "" stops encrypting
+				patch["encryptionSecret"] = nil
+				if uf.passphrase != "" {
+					patch["encryptionSecret"] = uf.passphrase
+				}
 			}
 			return a.update(cmd.Context(), api.KindBackup, args[0], patch, uf.wait)
 		},
@@ -1154,6 +1277,7 @@ func nilIfZeroInt(n int) any {
 
 // appFlags are shared by app create and app update.
 type appFlags struct {
+	limits    limitFlags
 	image     string
 	port      int
 	env       []string
@@ -1179,6 +1303,8 @@ type appFlags struct {
 	webhookSecret string
 	deployOnPush  bool
 	previews      previewFlags
+	imageCreds    string
+	before        beforeDeployFlags
 }
 
 var gitFlags = []string{"git", "ref", "dockerfile", "context", "git-credentials", "build-arg", "webhook-secret", "deploy-on-push"}
@@ -1236,6 +1362,8 @@ var healthFlags = []string{"health", "health-interval", "health-timeout", "healt
 
 func (f *appFlags) bind(cmd *cobra.Command) {
 	cmd.Flags().StringVar(&f.image, "image", "", "container image, e.g. nginx:1.27-alpine (or build with --git)")
+	bindImageCredentials(cmd, &f.imageCreds)
+	f.before.bind(cmd)
 	cmd.Flags().StringVar(&f.git, "git", "", "build from this Git repository (https:// or ssh://) instead of an image")
 	cmd.Flags().StringVar(&f.ref, "ref", "", "branch, tag or commit to build (with --git)")
 	cmd.Flags().StringVar(&f.dockerfile, "dockerfile", "", "Dockerfile path relative to the context (default Dockerfile)")
@@ -1251,6 +1379,7 @@ func (f *appFlags) bind(cmd *cobra.Command) {
 	cmd.Flags().StringArrayVar(&f.command, "command", nil, "command argument (repeatable, replaces the image's command)")
 	cmd.Flags().BoolVar(&f.publish, "publish", false, "publish the port on the host")
 	cmd.Flags().IntVar(&f.memory, "memory", 0, "memory limit in MiB (64–16384, default 256)")
+	f.limits.bind(cmd)
 	cmd.Flags().BoolVar(&f.wait, "wait", false, "wait until ready")
 	cmd.Flags().StringVar(&f.strategy, "strategy", "", "deploy strategy: rolling (default) or recreate")
 	cmd.Flags().StringVar(&f.health, "health", "", "health check: http:/PATH, tcp, tcp:PORT, cmd:COMMAND or none")
@@ -1350,9 +1479,13 @@ func (a *app) appCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			spec := api.AppSpec{Image: cf.image, Source: src, Port: cf.port, Env: env, SecretEnv: senv, Command: cf.command, Publish: cf.publish, MemoryMiB: cf.memory,
+			before, err := cf.before.step(ch, nil)
+			if err != nil {
+				return err
+			}
+			spec := api.AppSpec{Image: cf.image, Source: src, Port: cf.port, Env: env, SecretEnv: senv, Command: cf.command, Publish: cf.publish, MemoryMiB: cf.memory, ContainerLimits: cf.limits.limits(),
 				Strategy: cf.strategy, HealthCheck: hc, Replicas: cf.replicas, Network: cf.place.network, Subnet: cf.place.subnet, Volumes: mounts, BucketAccess: buckets, Placed: cf.place.placed(),
-				Previews: cf.previews.previews(ch, nil)}
+				Previews: cf.previews.previews(ch, nil), ImageCredentialsSecret: cf.imageCreds, BeforeDeploy: before}
 			return a.create(cmd.Context(), api.KindApp, args[0], spec, cf.wait)
 		},
 	}
@@ -1369,7 +1502,10 @@ func (a *app) appCmd() *cobra.Command {
 			if ch("image") {
 				patch["image"], patch["source"] = uf.image, nil // switching to an image drops the Git source
 			}
-			if anyChanged(ch, gitFlags) || anyChanged(ch, previewFlagNames) {
+			if ch("image-credentials") {
+				patch["imageCredentialsSecret"] = orNil(uf.imageCreds)
+			}
+			if anyChanged(ch, gitFlags) || anyChanged(ch, previewFlagNames) || anyChanged(ch, beforeDeployFlagNames) {
 				c, err := a.client()
 				if err != nil {
 					return err
@@ -1390,6 +1526,11 @@ func (a *app) appCmd() *cobra.Command {
 				if p := uf.previews.previews(ch, spec.Previews); p != nil {
 					patch["previews"] = p
 				}
+				if anyChanged(ch, beforeDeployFlagNames) {
+					if patch["beforeDeploy"], err = uf.before.step(ch, spec.BeforeDeploy); err != nil {
+						return err
+					}
+				}
 			}
 			if ch("port") {
 				patch["port"] = uf.port
@@ -1400,6 +1541,7 @@ func (a *app) appCmd() *cobra.Command {
 			if ch("memory") {
 				patch["memoryMiB"] = uf.memory
 			}
+			uf.limits.patch(ch, patch)
 			if ch("command") {
 				patch["command"] = uf.command
 			}

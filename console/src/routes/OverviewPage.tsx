@@ -52,6 +52,7 @@ export function OverviewPage() {
   const busy = (resources.data ?? []).some((r) => inProgress(r.status.phase));
   usePolling(true, busy ? BUSY_MS : REFRESH_MS, resources.reload);
   usePolling(true, REFRESH_MS, machine.reload);
+  usePolling(true, REFRESH_MS, machines.reload);
 
   const live = (resources.data ?? []).filter((r) => r.status.phase !== 'deleting');
   const attention = needsAttention(live);
@@ -59,6 +60,7 @@ export function OverviewPage() {
   const recent = [...live].sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt)).slice(0, RECENT);
   const online = (machines.data ?? []).filter((m) => m.state === 'online').length;
   const m = machine.data;
+  const overbooked = (machines.data ?? []).filter((x) => x.memoryTotalBytes > 0 && x.memoryReservedBytes > x.memoryTotalBytes);
   const search = project ? `?project=${encodeURIComponent(project)}` : '';
 
   async function retry(r: Resource) {
@@ -92,6 +94,12 @@ export function OverviewPage() {
             <span>{resources.error.message}</span>
             <Button size="sm" onClick={resources.reload}>Retry</Button>
           </Inline>
+        </Alert>
+      )}
+      {overbooked.length > 0 && (
+        <Alert tone="warn">
+          {overbooked.map((x) => `${x.name} promises ${formatBytes(x.memoryReservedBytes)} of memory and has ${formatBytes(x.memoryTotalBytes)}.`).join(' ')}{' '}
+          If the apps use all of theirs at once, some will be stopped. Lower their memory limits, or give Docker more.
         </Alert>
       )}
       <StatRow label="Headline numbers">
