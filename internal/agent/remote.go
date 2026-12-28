@@ -501,6 +501,22 @@ func (m *Remote) Empty(ctx context.Context, in engine.EnsureInput) error {
 	return m.driverCall(ctx, "Empty", wi)
 }
 
+func (m *Remote) Tables(ctx context.Context, in engine.EnsureInput) ([]api.TableInfo, error) {
+	wi, err := toWireInput(in)
+	if err != nil {
+		return nil, err
+	}
+	return call[[]api.TableInfo](ctx, m, pathDriver+"Tables", wi)
+}
+
+func (m *Remote) Rows(ctx context.Context, in engine.EnsureInput, q api.RowQuery) (api.RowPage, error) {
+	wi, err := toWireInput(in)
+	if err != nil {
+		return api.RowPage{}, err
+	}
+	return call[api.RowPage](ctx, m, pathDriver+"Rows", rowsArgs{In: wi, Query: q})
+}
+
 func (m *Remote) EnsureVolume(ctx context.Context, r *domain.Resource) error {
 	return m.driverCall(ctx, "EnsureVolume", resourceArgs{R: bare(r)})
 }

@@ -1,10 +1,12 @@
 import { createContext, useContext, useEffect, type ReactNode } from 'react';
 
+export interface PageTitle { title: string; project?: string }
+
 interface Shell {
   /** The machine the console runs on, for the breadcrumb's first step. */
   machineName: string;
-  /** Names the page's last breadcrumb step (a resource's name); null clears it. */
-  setPageTitle: (title: string | null) => void;
+  /** Names the page's last breadcrumb step (a resource's name) and the project it is in; null clears it. */
+  setPageTitle: (title: PageTitle | null) => void;
 }
 
 const ShellContext = createContext<Shell>({ machineName: '', setPageTitle: () => {} });
@@ -18,10 +20,10 @@ export function useShell(): Shell {
 }
 
 /** Puts `title` at the end of the breadcrumb while the page shows (CON-63). */
-export function usePageTitle(title: string | undefined) {
+export function usePageTitle(title: string | undefined, project?: string) {
   const { setPageTitle } = useShell();
   useEffect(() => {
-    setPageTitle(title ?? null);
+    setPageTitle(title ? { title, project } : null);
     return () => setPageTitle(null);
-  }, [title, setPageTitle]);
+  }, [title, project, setPageTitle]);
 }

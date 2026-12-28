@@ -14,6 +14,8 @@ import { CataloguePage } from './routes/CataloguePage';
 import { MachinesPage } from './routes/MachinesPage';
 import { OverviewPage } from './routes/OverviewPage';
 import { GuidePage } from './routes/GuidePage';
+import { ConnectionsPage } from './routes/ConnectionsPage';
+import { RunningPage } from './routes/RunningPage';
 
 export const routes = [
   { path: '/login', element: <LoginPage /> },
@@ -26,6 +28,8 @@ export const routes = [
         element: <ConsoleLayout />,
         children: [
           { path: '/', element: <OverviewPage /> },
+          { path: '/connections', element: <ConnectionsPage /> },
+          { path: '/running', element: <RunningPage /> },
           { path: '/settings/tokens', element: <TokensPage /> },
           { path: '/settings/account', element: <AccountPage /> },
           { path: '/settings/people', element: <PeoplePage /> },

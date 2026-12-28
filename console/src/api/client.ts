@@ -46,7 +46,7 @@ import type {
   Token,
   UpdateUserInput,
   UserSummary,
- ObjectInfo, ObjectList } from './types';
+ Connection, ObjectInfo, ObjectList, RowPage, RowQuery, TableList } from './types';
 
 /**
  * The only way the console reaches the control plane (ADR-002, ADR-003). Components get it from
@@ -140,6 +140,11 @@ export interface EnclaveApi {
   getEmail(id: string, emailId: string): Promise<Email>;
   /** Converts one file of a transcoder's input folder now. */
   transcode(id: string, key: string): Promise<Run>;
+  /** The outside providers that a project's resources use; every visible project without one. */
+  listConnections(project?: string): Promise<Connection[]>;
+  /** A PostgreSQL database's tables, and one page of a table's rows (L2-019). */
+  listTables(id: string): Promise<TableList>;
+  readRows(id: string, query: RowQuery): Promise<RowPage>;
   /** One folder of a bucket (L2-013); cursor continues from the last page's nextCursor. */
   listObjects(id: string, prefix: string, cursor?: string): Promise<ObjectList>;
   /** Uploads a file to a key, with tags (x-amz-meta-*). */

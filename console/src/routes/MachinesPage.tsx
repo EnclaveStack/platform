@@ -79,7 +79,7 @@ export function MachinesPage() {
       <PageHeader label="Machines" title="Machines" status={list.data && <Badge tone="soft">{list.data.length}</Badge>}
         lede="The computers EnclaveStack runs on. New resources go to the one with the most free memory, unless you choose."
         actions={admin && (
-          <Inline gap={2}>
+          <Inline gap={2} wrap>
             <Button icon={<Icons.Globe />} onClick={() => { setAdded(null); setAdding('edge'); }}>Add an edge machine</Button>
             {!list.data?.some((m) => m.role === 'standby') && <Button icon={<Icons.Copy />} onClick={() => { setAdded(null); setAdding('standby'); }}>Add a standby</Button>}
             <Button variant="dark" icon={<Icons.Plus />} onClick={() => { setAdded(null); setAdding('worker'); }}>Add machine</Button>

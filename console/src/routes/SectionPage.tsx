@@ -13,26 +13,45 @@ import { formatAgo, formatBytes } from '../lib/format';
 import { useProject } from '../lib/project';
 import { needRole } from '../lib/roles';
 import { inSentence, sectionBySlug } from '../lib/sections';
+import { describeSchedule } from '../lib/schedule';
+import { isService, serviceState } from '../lib/services';
 import { useLoad } from '../lib/useLoad';
 import { usePolling } from '../lib/usePolling';
 import { ResourceDetailView } from './ResourceDetailView';
 import { ResourceForm } from './ResourceForm';
 import { RULES } from '../api/generated';
-import type { Resource, TunnelProvider, TunnelSpec } from '../api/types';
+import type { CDNSpec, FunctionSpec, Resource, TopicSpec, TunnelProvider, TunnelSpec } from '../api/types';
 import { WAY_TITLE } from '../components/PublicAccessFields';
 
 export const ALERT_STATE: Record<string, string> = { ok: 'OK', firing: 'Firing', no_data: 'No data', disabled: 'Off' };
 
+const countOf = (n: number, noun: string) => `${n} ${noun}${n === 1 ? '' : 's'}`;
+
 /** A short fact for the list card (CON-05). */
 function keyFact(r: Resource): string {
   const o = r.outputs;
-  if (r.kind === 'bucket') return (r.spec as { versioning?: boolean }).versioning ? 'versioned' : '';
+  if (r.kind === 'bucket') {
+    const b = r.spec as { versioning?: boolean; external?: { bucket: string } };
+    return b.external ? `outside · ${b.external.bucket}` : b.versioning ? 'versioned' : '';
+  }
+  if (r.kind === 'job' || r.kind === 'backup') {
+    const s = r.spec as { schedule?: string; timeZone?: string };
+    return s.schedule ? describeSchedule(s.schedule, s.timeZone) : 'when you run it';
+  }
   if (r.kind === 'secret') {
     const src = (r.spec as { source?: { store: string } }).source;
     return r.ownerId ? 'managed' : src ? `from ${src.store}` : `v${r.generation}`;
   }
+  if (r.kind === 'queue') return o.messages === undefined ? '' : `about ${String(o.messages)} waiting`;
+  if (r.kind === 'topic') return countOf((r.spec as TopicSpec).subscriptions?.length ?? 0, 'subscription');
+  if (r.kind === 'transcoder') return o.input ? `from ${String(o.input)}` : '';
+  if (r.kind === 'function') {
+    const on = (r.spec as FunctionSpec).triggers ?? [];
+    return on.map((t) => (t.schedule ? describeSchedule(t.schedule, t.timeZone) : t.queue ? `queue ${t.queue}` : `files in ${t.bucket ?? ''}/${t.prefix ?? ''}`)).join(', ') || 'when called';
+  }
+  if (r.kind === 'cdn') return (r.spec as CDNSpec).hostname;
   if (r.kind === 'network') return (r.spec as { cidr?: string }).cidr ?? '';
-  if (r.kind === 'firewall') return `${(r.spec as { targets?: string[] }).targets?.length ?? 0} target(s)`;
+  if (r.kind === 'firewall') return countOf((r.spec as { targets?: string[] }).targets?.length ?? 0, 'target');
   if (r.kind === 'loadbalancer' && o.targets !== undefined) return `${String(o.healthyTargets)} of ${String(o.targets)} healthy`;
   if (r.kind === 'zone' || r.kind === 'record') return String(o.fqdn ?? (r.spec as { zone?: string }).zone ?? '');
   if (r.kind === 'app' && Number(o.runningReplicas ?? 1) > 1) return `${String(o.runningReplicas)} replicas`;
@@ -46,7 +65,7 @@ function keyFact(r: Resource): string {
   }
   if (r.kind === 'alert') return ALERT_STATE[String(o.state ?? '')] ?? '';
   if (r.kind === 'channel') return (r.spec as { type?: string }).type ?? '';
-  if (r.kind === 'dashboard') return `${(r.spec as { widgets?: unknown[] }).widgets?.length ?? 0} widget(s)`;
+  if (r.kind === 'dashboard') return countOf((r.spec as { widgets?: unknown[] }).widgets?.length ?? 0, 'graph');
   if (r.kind === 'logexport') return o.linesSent !== undefined ? `${String(o.linesSent)} lines sent` : '';
   if (r.kind === 'secretstore') return (r.spec as { provider?: string }).provider ?? '';
   if (r.kind === 'stack') return o.total !== undefined ? `${String(o.ready)} of ${String(o.total)} ready` : '';
@@ -56,7 +75,7 @@ function keyFact(r: Resource): string {
     const where = typeof o.url === 'string' && o.url ? o.url.replace(/^https:\/\//, '') : t.app ? `→ ${t.app}` : o.publicAddress ? String(o.publicAddress) : '';
     return [WAY_TITLE[t.provider], o.connection === 'reconnecting' ? 'reconnecting' : where].filter(Boolean).join(' · ');
   }
-  if (r.kind === 'domain' && o.public === true) return `public via ${String(o.tunnel ?? '')}`;
+  if (r.kind === 'domain') return `${(r.spec as { hostname?: string }).hostname ?? ''}${o.public === true ? ` · public via ${String(o.tunnel ?? '')}` : ''}`;
   if (r.kind === 'snapshot') return `${String(o.type ?? '')}${o.sizeBytes !== undefined ? ` · ${formatBytes(Number(o.sizeBytes))}` : ''}`;
   if (o.host && o.port) return `${String(o.host)}:${String(o.port)}`;
   if (o.internalHost) return String(o.internalHost);
@@ -84,8 +103,12 @@ export function SectionPage() {
   };
   const searchRef = useRef<HTMLInputElement>(null);
   const kind = section?.kind ?? 'app';
-  const { project, createIn, allowed } = useProject();
+  const { project, setProject, createIn, allowed } = useProject();
   const list = useLoad(`list:${kind}:${project}`, () => api.listResources(kind, project || undefined));
+  // An empty list in a chosen project says when other projects have some (CON-103).
+  const none = Boolean(project) && list.data?.length === 0;
+  const others = useLoad(`elsewhere:${kind}:${none}`, () => (none ? api.listResources(kind) : Promise.resolve([])));
+  const elsewhere = none ? others.data?.length ?? 0 : 0;
   const canCreate = allowed('editor');
   // VMs need QEMU on this machine; without it the section says what to install (VM-11, CON-36).
   const machine = useLoad(`machine:${kind}`, () => (kind === 'vm' ? api.getMachine() : Promise.resolve(null)));
@@ -123,15 +146,16 @@ export function SectionPage() {
   }, [navigate, refresh, slug]);
 
   if (!section) return <Navigate to="/apps" replace />;
+  if (kind === 'stack' && creating) return <Navigate to="/catalogue" replace />; // installed from there (CON-59)
 
   const listTo = `/${section.slug}${project ? `?project=${encodeURIComponent(project)}` : ''}`;
   const back = <Link to={listTo} className={buttonClass({ variant: 'ghost', size: 'sm' })}><Icons.ChevronLeft /> All {inSentence(section.label)}</Link>;
   const live = (list.data ?? []).filter((r) => r.status.phase !== 'deleting');
   const total = live.length;
   const counts = {
-    ready: live.filter((r) => r.status.phase === 'ready').length,
+    ready: live.filter((r) => serviceState(r) === 'running').length,
     busy: live.filter((r) => inProgress(r.status.phase)).length,
-    stopped: live.filter((r) => r.status.phase === 'stopped').length,
+    stopped: live.filter((r) => serviceState(r) === 'stopped').length,
     failed: live.filter((r) => r.status.phase === 'failed').length,
   };
   // Records are part of their zone's guide (CON-67).
@@ -173,7 +197,7 @@ export function SectionPage() {
   if (id) {
     return (
       <Page>
-        <Stack as="section" gap={5} aria-label="Details">
+        <Stack gap={5}>
           <ResourceDetailView key={id} id={id} back={back} onChanged={refresh} onDeleted={onDeleted} />
         </Stack>
       </Page>
@@ -187,7 +211,7 @@ export function SectionPage() {
       {list.data && total > 0 && (
         <StatRow label={`${section.label} by state`}>
           <StatTile label="Total" value={total} />
-          <StatTile label="Running" value={counts.ready} tone="ok" />
+          <StatTile label={isService(section) ? 'Running' : 'Ready'} value={counts.ready} tone="ok" />
           {counts.busy > 0 && <StatTile label="In progress" value={counts.busy} />}
           {counts.stopped > 0 && <StatTile label="Stopped" value={counts.stopped} />}
           {counts.failed > 0 && <StatTile label="Need attention" value={counts.failed} tone="bad" />}
@@ -254,6 +278,12 @@ export function SectionPage() {
           ) : (
             <EmptyState icon={<SectionIcon kind={section.kind} />} title={`No ${inSentence(section.label)} yet.`} action={<Inline gap={2} wrap>{newButton}<Link to={guideTo} className={buttonClass({ variant: 'outline' })}>Read the guide</Link></Inline>}>
               <Text size="sm" tone="subtle">{section.blurb}</Text>
+              {elsewhere > 0 && (
+                <Inline gap={2} wrap justify="center">
+                  <Text size="sm">{elsewhere} in {elsewhere === 1 ? 'another project' : 'other projects'}.</Text>
+                  <Button size="sm" onClick={() => setProject('')}>Show all projects</Button>
+                </Inline>
+              )}
             </EmptyState>
           )
         )}

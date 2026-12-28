@@ -6,9 +6,9 @@
 | Document ID | L5-001-feature-test-playbook-v1 |
 | Layer | L5 — Operations & GTM |
 | Status | Draft |
-| Version | v37 |
+| Version | v38 |
 | Created | 2026-10-20 |
-| Last Updated | 2026-12-26 |
+| Last Updated | 2026-12-28 |
 | Owner | Soupler |
 | Reviewers | Soupler |
 | Copyright | © 2026 Soupler |
@@ -431,7 +431,7 @@ Run against `make demo` (fake engine, sample data) in Chrome, light and dark, at
 
 ### Feature: Overview — CON-65
 - **Steps and expected results**:
-  1. `/` opens the Overview: a greeting, "Everything is running.", four stat tiles (Running 13, Need attention 0, Machines online 1 of 1, Memory reserved), the machine's charts, Recently changed, What's running.
+  1. `/` opens the Overview: a greeting, "Everything is running.", four stat tiles (Running 6 of 6 services, Need attention 0, Machines online 1 of 1, Memory reserved), the machine's charts, Recently changed, What you have.
   2. Make a resource fail (`--fake-faults orders:permanent` on a fresh `make demo`): the line reads "1 resource needs attention.", the tile turns red, **Needs attention** lists `orders` with its reason; **Retry** queues a reconcile.
   3. Switch the project to `shop`: every number follows it.
 - **Automated checks**: `console/src/overview.test.tsx` (the summary line, the tiles, Needs attention with Retry, quick actions and none for viewers).
@@ -717,6 +717,47 @@ The console runs against the in-memory mock with `VITE_ENCLAVE_API=mock pnpm dev
    - **Expected**: they start; the command and the console's overview warn.
 - **Known limits**: a database whose container still runs can't lose its volume, so the loss shows once the container is gone. Deleting volumes by force after removing the keeper, or deleting Docker's own disk, isn't prevented.
 
+## 2n · Running services and tables walk-throughs (`L2-019`)
+
+### Only services are counted (SVC-*, CON-99, CLI-82)
+1. `make demo`, sign in, open the overview.
+   - **Expected**: **Running** counts apps, databases, caches and other services, not secrets or networks.
+2. Click the number.
+   - **Expected**: **Running services** by category. **Runs when needed** lists jobs and backups apart.
+3. **Settings › Projects**, stop a project, and choose it at the top left.
+   - **Expected**: 0 running, and "All … services are stopped.". `enclave ls --running --project NAME` lists nothing, `enclave ls --services` lists them as stopped.
+
+### Tables (TBL-*, CON-100, CLI-83, TF-67)
+1. With `DRIVER=docker`, create a PostgreSQL database `orders` and in it: `CREATE TABLE users (id serial PRIMARY KEY, email text, password_hash text); INSERT INTO users (email, password_hash) VALUES ('a@example.com', 'x'), ('b@example.com', NULL);`
+2. Open its **Tables** tab, then `users`. Sort by `email`, filter `email` contains `B@`.
+   - **Expected**: one row. `password_hash` shows `••••` or *empty*.
+3. **Show** on `password_hash`, and confirm.
+   - **Expected**: the value shows. **Settings › Audit log** has `table_read` twice, the second naming the column.
+4. `enclave db tables orders`, `enclave db rows orders users --where id=1`, `enclave db rows orders users --sort password_hash`.
+   - **Expected**: the last is refused, naming `--show password_hash`.
+5. Stop the project and open the tab again.
+   - **Expected**: a sentence says that the database is off.
+- **Automated**: `internal/engine/docker/tables_test.go` (real PostgreSQL 15 to 17), `internal/httpapi/tables_test.go`, `internal/cli/tables_cmd_test.go`, `internal/provider/tables_test.go`, `console/src/tables-flows.test.tsx`, `console/src/overview.test.tsx`.
+- **Known limits**: PostgreSQL only. The number of rows is an estimate.
+
+### Connections (OUT-*, CON-101 – CON-103, CLI-84, TF-68)
+1. In `make demo`, add a zone (**DNS › New zone**) and a Slack channel, or on a real installation open **Connections** as it is.
+   - **Expected**: a card per provider. Each row names what uses it and the secret's name; no key and no webhook path shows.
+2. `enclave connections` and `enclave connections -A`.
+   - **Expected**: the same list.
+3. Open **Secrets**.
+   - **Expected**: the second tile says **Ready**, not Running.
+4. Choose a project without databases while another has one, and open **Databases**.
+   - **Expected**: "1 in another project." **Show all projects** lists it.
+- **Known limits**: EnclaveStack doesn't ask the providers when this list opens. An app's own use of a provider, through its environment, isn't known unless it is a catalogue connection.
+
+### Reading and finding your way (CON-104 – CON-108)
+1. Open a database. **Expected**: the browser tab says "NAME · EnclaveStack".
+2. Reload and press Tab once, then Enter. **Expected**: **Skip to content** shows, and focus moves to the page.
+3. Make the window 390 px wide and open Overview, Machines, People, API tokens and an app. **Expected**: nothing scrolls sideways except inside a table; the app's steps can be read.
+4. Stop a project and open one of its apps. **Expected**: "This is off because the project … is stopped", and **Start** brings it back.
+5. Open **Stacks** at `/stacks?new=1`. **Expected**: the catalogue opens, since stacks are installed from there.
+
 ## Version history
 
 | Version | Date | Author | Summary of changes |
@@ -758,3 +799,4 @@ The console runs against the in-memory mock with `VITE_ENCLAVE_API=mock pnpm dev
 | v35 | 2026-12-26 | Soupler | §2l: one variable per environment, `--not-live`, a dump of a stopped project, the server as a service |
 | v36 | 2026-12-26 | Soupler | §2m isolation and data protection walk-throughs (`L2-018`) |
 | v37 | 2026-12-26 | Soupler | §2l: the service walked on a Mac |
+| v38 | 2026-12-28 | Soupler | §2n running services, tables and connections walk-throughs (`L2-019`) |

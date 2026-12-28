@@ -6,9 +6,9 @@
 | Document ID | L3-002-console-api-contract-v1 |
 | Layer | L3 — Architecture |
 | Status | Draft |
-| Version | v31 |
+| Version | v32 |
 | Created | 2026-10-20 |
-| Last Updated | 2026-12-26 |
+| Last Updated | 2026-12-28 |
 | Owner | Soupler |
 | Reviewers | Soupler |
 | Copyright | © 2026 Soupler |
@@ -1777,6 +1777,60 @@ A database, cache, search service, volume or bucket whose data volume disappeare
 
 `DELETE /resources/{id}` answers `409 PROJECT_LIVE` for a database, cache, search service, volume or bucket in a project with `live: true`, and for a stack that has one. A bucket outside EnclaveStack and a preview's own data are not covered.
 
+## 21 · Running services and tables (`L2-019`)
+
+### 21.1 Services
+
+`pkg/api` names the kinds that are services (`ServiceKinds`: app, database, cache, search, email, cdn, loadbalancer, vm) and those that run when needed (`OnDemandKinds`: job, function, backup, transcoder). `ServiceState` gives a service's state from its phase and, for a VM, its power. The console gets both lists generated, and follows the same rule. No route changes.
+
+| State | When |
+|---|---|
+| `failed` | phase `failed` |
+| `stopped` | phase `stopped`, or a ready VM whose `outputs.power` is not `running` |
+| `running` | phase `ready` |
+| `changing` | any other phase |
+
+### 21.2 Tables (editor or owner of the database's project)
+
+| Method and path | Request | Answer |
+|---|---|---|
+| `GET /api/v1/resources/{id}/tables` | — | `200 TableList`, by schema and name |
+| `POST /api/v1/resources/{id}/tables/rows` | `RowQuery` | `200 RowPage` |
+
+Reading rows is a `POST` so a filter's text, which may be personal, is in no address and no log of addresses. It changes nothing.
+
+```ts
+interface TableInfo { schema: string; name: string; type: 'table' | 'view' | 'materialized view' | 'foreign table'; rows: number | null; sizeBytes: number }
+interface TableList { items: TableInfo[] }
+interface RowFilter { column: string; op: 'equals' | 'contains' | 'empty' | 'not-empty'; value?: string }
+interface RowQuery { schema?: string; table: string; limit?: number; offset?: number; sort?: string; descending?: boolean; filter?: RowFilter; show?: string[] }
+interface TableColumn { name: string; type: string; primaryKey: boolean; hidden: boolean }
+interface RowPage { schema: string; table: string; columns: TableColumn[]; rows: (string | null)[][]; cut: [number, number][]; more: boolean }
+```
+
+- `rows` of a table is PostgreSQL's estimate; `null` when it has none yet, and for a view.
+- `schema` defaults to `public`, `limit` to 50 (1 – 100), `offset` to 0 (at most 1,000,000).
+- A value is the text PostgreSQL prints. `null` is an empty value. In a hidden column a value that is there is `""`. A value over 500 characters is cut, and `cut` names its row and column. `bytea` is hexadecimal after `\x`.
+- `equals` compares in the column's own type where it can, so an index is used; `contains` ignores capitals.
+- A name of a table, column or sort that isn't there, a value that doesn't fit the column, a hidden column in `sort` or `filter` that isn't in `show`, and a question that takes over 5 seconds: `VALIDATION_FAILED` with a sentence.
+- Not a PostgreSQL database, stopped or not ready: `409`.
+- The first page of a table writes the audit entry `table_read` (target `project/database`, detail `schema.table`, and the columns shown). A page that shows a hidden column always writes one.
+
+### 21.3 Connections
+
+`GET /api/v1/connections?project=` (signed in; without `project`, every project the person can see) answers `200 ConnectionList`, by provider, use and target:
+
+```ts
+interface ConnectionResource { id: string; kind: Kind; name: string; phase: Phase }
+interface Connection { provider: string; title: string; use: ConnectionUse; target: string; project: string; credentialsSecret: string; resources: ConnectionResource[] }
+interface ConnectionList { items: Connection[] }
+type ConnectionUse = 'files' | 'backups' | 'dns' | 'public-access' | 'email' | 'secrets' | 'alerts' | 'logs' | 'images' | 'code' | 'app-service'
+```
+
+- `provider` is an ID such as `aws`, or the host when it isn't known. `target` is a bucket, zone, host or repository, never a path of a webhook or log address.
+- Resources with the same provider, use, target, secret and project are one connection. An image registry is a connection only when it needs a secret; a Git repository always is.
+- `credentialsSecret` is a secret's name, or `""`.
+
 ## Version history
 
 | Version | Date | Author | Summary of changes |
@@ -1812,3 +1866,4 @@ A database, cache, search service, volume or bucket whose data volume disappeare
 | v29 | 2026-12-25 | Soupler | §19: portable environments, phase 1: cache `mode`, `imageCredentialsSecret`, `beforeDeploy`; phase 2: control-plane and encrypted backups, buckets outside EnclaveStack; phase 3: a project's state and live mark, names that follow it, copies of data, the app file and its commands (`L2-017`) |
 | v30 | 2026-12-26 | Soupler | §19 as built: one variable per environment, `--not-live`, dumps of a stopped project, the server as a service |
 | v31 | 2026-12-26 | Soupler | §20 isolation and data protection: `cpus`, `dockerPermissions`, `isolated`, `start-empty`, deletes in a live project (`L2-018`) |
+| v32 | 2026-12-28 | Soupler | §21 services and their states, reading a PostgreSQL database's tables, connections (`L2-019`) |

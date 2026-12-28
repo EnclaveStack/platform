@@ -6,9 +6,9 @@
 | Document ID | L3-003-architecture-decision-records-v1 |
 | Layer | L3 — Architecture |
 | Status | Draft |
-| Version | v25 |
+| Version | v26 |
 | Created | 2026-10-20 |
-| Last Updated | 2026-12-27 |
+| Last Updated | 2026-12-28 |
 | Owner | Soupler |
 | Reviewers | Soupler |
 | Copyright | © 2026 Soupler |
@@ -1029,6 +1029,13 @@ The decisions that shape how EnclaveStack works, numbered after ADR-001 and ADR-
   - In a live project, the service refuses to delete what holds data (`409 PROJECT_LIVE`).
 - **Consequences**: apps that use the database stay as they are and report their own errors until the owner chooses.
 
+## ADR-072 — Tables are read with the database's own client, inside its container
+- **Status**: Accepted — 2026-12-28, `L2-019` TBL-*
+- **Context**: the control plane must read tables on any machine, also when a database is only on a private network or asks for TLS. A PostgreSQL driver in the control plane would need a route to each database and a tunnel to other machines.
+- **Decision**: the engine driver runs `psql` in the database's container, as backups and copies already do, so it works on every machine through the agent. Each session starts with `default_transaction_read_only=on`, a 5 second `statement_timeout`, a 1 second `lock_timeout` and `search_path=pg_catalog`, and each question is in a `READ ONLY` transaction. Table and column names are looked up in the catalogue first and only then quoted. A filter's text travels as hexadecimal inside the script on standard input, so no character of it can be read as SQL or as a `psql` command, and it is in no process list.
+- **Alternatives**: `pgx` in the control plane (a network path to every database). A ready-made viewer in the catalogue (another program with the password, beside EnclaveStack's roles and audit log). A role in each database that can only read (needed before free SQL is offered, but it changes the user's database).
+- **Consequences**: no new dependency. A question costs a process start, some 50 to 100 ms. An older agent doesn't know the call and says so; upgrade it.
+
 ## Version history
 
 | Version | Date | Author | Summary of changes |
@@ -1066,3 +1073,4 @@ The decisions that shape how EnclaveStack works, numbered after ADR-001 and ADR-
 | v23 | 2026-12-26 | Soupler | ADR-052: a relay checks every 500 ms while the home side is down; ADR-053: the gate listens on loopback on every Mac, Colima included |
 | v24 | 2026-12-26 | Soupler | ADR-068 – ADR-071: a network per project, limits and permissions, the keeper of volumes, missing data (`L2-018`); ADR-045: the mesh sets its own hardware addresses, and a run is announced before it starts |
 | v25 | 2026-12-27 | Soupler | ADR-052: when a relay is ready |
+| v26 | 2026-12-28 | Soupler | ADR-072: tables are read with psql in the container (`L2-019`) |

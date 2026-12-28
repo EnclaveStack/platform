@@ -6,15 +6,17 @@ import {
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { useApi } from '../api/context';
+import { useSession } from '../auth/session';
 import { MANAGED } from '../api/generated';
-import { DETAIL_HELP, isCopyable, isMono, isSecretLabel, OUTPUT_LABELS, withHelp } from '../lib/details';
-import { ApiError, type AppSpec, type BackupSpec, type BucketSpec, type CacheSpec, type CDNSpec, type ContainerLimits, type DatabaseSpec, type EmailSpec, type QueueSpec, type SearchSpec, type TopicSpec, type TranscoderSpec, type DomainSpec, type FirewallSpec, type FunctionSpec, type JobSpec, type Kind, type LoadBalancerSpec, type NetworkSpec, type RecordSpec, type Resource, type Run, type SnapshotSpec, type VMSpec, type VolumeSpec, type ZoneSpec, type GateMode, type TunnelSpec } from '../api/types';
+import { DETAIL_HELP, helpFor, isCopyable, isMono, isSecretLabel, OUTPUT_LABELS, withHelp } from '../lib/details';
+import { ApiError, type AppSpec, type BackupSpec, type BucketSpec, type CacheSpec, type CDNSpec, type ChannelSpec, type ContainerLimits, type DatabaseSpec, type EmailSpec, type QueueSpec, type SearchSpec, type TopicSpec, type TranscoderSpec, type DomainSpec, type FirewallSpec, type FunctionSpec, type JobSpec, type Kind, type LoadBalancerSpec, type NetworkSpec, type RecordSpec, type Resource, type Run, type SnapshotSpec, type VMSpec, type VolumeSpec, type ZoneSpec, type GateMode, type TunnelSpec } from '../api/types';
 import { BucketAccessCard } from '../components/AccessFields';
 import { GATE_TITLE, gateOf, WAY_TITLE } from '../components/PublicAccessFields';
 import { connectionChip, MakePublic, PublicAddressesCard, PublicDomainCard, TunnelCards } from '../components/PublicAccessPanels';
 import { TranscodeOutputsCards } from '../components/TranscodeFields';
 import { InvokeDrawer, Previews } from '../components/FunctionPanels';
 import { BucketObjects } from '../components/BucketObjects';
+import { DatabaseTables } from '../components/DatabaseTables';
 import { IMAGE_TITLES } from '../components/ComputeFields';
 import { ConnectCard, EmailMessages, QueueMessages, TopicDeliveries, TranscodeDialog } from '../components/DataPanels';
 import { DashboardCharts, ResourceMetrics } from '../components/MetricsPanel';
@@ -28,16 +30,16 @@ import { formatAgo, formatBytes } from '../lib/format';
 import { describeSchedule } from '../lib/schedule';
 import { describeHealthCheck } from '../lib/validation';
 import { RULES } from '../api/generated';
-import { metricsOf } from '../lib/operate';
+import { CHANNEL_WORDS, metricsOf } from '../lib/operate';
 import { useProject } from '../lib/project';
-import { needRole } from '../lib/roles';
+import { isMachineAdmin, needRole } from '../lib/roles';
 import { sectionByKind } from '../lib/sections';
 import { usePageTitle } from '../lib/shell';
 import { useLoad } from '../lib/useLoad';
 import { usePolling } from '../lib/usePolling';
 import { ResourceForm } from './ResourceForm';
 
-type Tab = 'overview' | 'previews' | 'objects' | 'metrics' | 'logs' | 'build' | 'env' | 'runs' | 'backups' | 'records' | 'messages' | 'deliveries' | 'emails' | 'incidents' | 'notifications' | 'events';
+type Tab = 'overview' | 'previews' | 'objects' | 'tables' | 'metrics' | 'logs' | 'build' | 'env' | 'runs' | 'backups' | 'records' | 'messages' | 'deliveries' | 'emails' | 'incidents' | 'notifications' | 'events';
 
 /** A drawer that creates a related resource: a snapshot of this one, or a volume or VM from this snapshot. */
 type Spawn = { kind: Kind; title: string; snapshot?: string; source?: string };
@@ -82,6 +84,7 @@ function outputText(k: string, v: unknown): string {
   if (k === 'lastError') return String(v) || 'None';
   if (k === 'watching') return v ? 'Yes: new files are converted' : 'No: only files asked for';
   if (k === 'mode') return v === 'relay' ? 'Relay through the provider' : 'Catch every message';
+  if (typeof v === 'string' && /^\d{4}-\d\d-\d\dT[\d:.]+Z$/.test(v)) return new Date(v).toLocaleString();
   return String(v);
 }
 
@@ -91,7 +94,7 @@ function limitFacts(l: ContainerLimits): [string, string][] {
 }
 
 /** Outputs that are bookkeeping, not facts for people. */
-const HIDDEN_OUTPUTS = new Set(['caCertificate', 'triggers', 'latestRevision', 'pendingRestore', 'pendingCopy', 'builtInputs', 'appliedTargets', 'backends', 'owned', 'linkPort', 'webPort', 'dnsRecord', 'dnsRecordOwned', 'dnsZone', 'dataGone']);
+const HIDDEN_OUTPUTS = new Set(['caCertificate', 'triggers', 'latestRevision', 'pendingRestore', 'pendingCopy', 'builtInputs', 'appliedTargets', 'backends', 'owned', 'linkPort', 'webPort', 'dnsRecord', 'dnsRecordOwned', 'dnsZone', 'dataGone', 'firing']);
 
 const BUILD_LABEL: Record<string, string> = { succeeded: 'Succeeded', failed: 'Failed', skipped: 'Skipped — nothing changed' };
 const DEPLOY_LABEL: Record<string, string> = { succeeded: 'Succeeded', failed: 'Failed — previous revision kept', in_progress: 'In progress' };
@@ -127,7 +130,7 @@ export function ResourceDetailView({ id, back, onChanged, onDeleted }: Props) {
   const r = detail.data;
   const { allowed } = useProject();
   const busyPhase = r ? inProgress(r.status.phase) : false;
-  usePageTitle(r?.name);
+  usePageTitle(r?.name, r?.project);
 
   // Poll while anything is in progress, then refresh the list once it settles (L2.5-002 §4).
   usePolling(busyPhase, POLL_MS, detail.reload);
@@ -202,6 +205,7 @@ export function ResourceDetailView({ id, back, onChanged, onDeleted }: Props) {
   const tabs: { id: Tab; label: string }[] = [
     { id: 'overview', label: r.kind === 'dashboard' ? 'Graphs' : 'Overview' },
     ...(r.kind === 'bucket' && r.status.phase === 'ready' ? [{ id: 'objects' as const, label: 'Objects' }] : []),
+    ...(r.kind === 'database' && ((r.spec as DatabaseSpec).engine ?? 'postgres') === 'postgres' ? [{ id: 'tables' as const, label: 'Tables' }] : []),
     ...(metricsOf(r.kind).length ? [{ id: 'metrics' as const, label: 'Metrics' }] : []),
     ...(hasLogs ? [{ id: 'logs' as const, label: r.kind === 'vm' ? 'Boot console' : 'Logs' }] : []),
     ...(r.kind === 'app' && (r.spec as AppSpec).source ? [{ id: 'build' as const, label: 'Build log' }] : []),
@@ -318,7 +322,8 @@ export function ResourceDetailView({ id, back, onChanged, onDeleted }: Props) {
           </>
         }
       />
-      {(r.status.steps.length > 0 || failed) && (
+      {r.status.phase === 'stopped' && r.kind !== 'vm' && <StoppedNote project={r.project} onStarted={detail.reload} />}
+      {r.status.phase !== 'stopped' && (r.status.steps.length > 0 || failed) && (
         <DetailProgress>
           {r.status.steps.length > 0 && (
             <StageTrack label="Progress" stages={r.status.steps.map((s) => ({ label: (s.name[0] ?? '').toUpperCase() + s.name.slice(1), state: s.state }))} />
@@ -345,6 +350,7 @@ export function ResourceDetailView({ id, back, onChanged, onDeleted }: Props) {
           {tab === 'overview' && (r.kind === 'dashboard' ? <DashboardCharts dashboard={r as Resource<'dashboard'>} /> : r.kind === 'stack' ? <StackOverview stack={r as Resource<'stack'>} /> : <Overview r={r} canReveal={canEdit} />)}
           {tab === 'previews' && <Previews app={r} canEdit={canEdit} />}
           {tab === 'objects' && <BucketObjects bucket={r} canEdit={canEdit} />}
+          {tab === 'tables' && <DatabaseTables database={r} canEdit={canEdit} />}
           {tab === 'metrics' && <ResourceMetrics resource={r} />}
           {tab === 'incidents' && <Incidents alert={r} />}
           {tab === 'notifications' && <ChannelDeliveries channel={r} version={String(r.outputs.lastDeliveryAt ?? '')} />}
@@ -704,6 +710,39 @@ function MachineSettingsCard() {
   );
 }
 
+/** Why a resource is off: its project is stopped or paused, and starting that is what brings it back (CON-107). */
+function StoppedNote({ project, onStarted }: { project: string; onStarted: () => void }) {
+  const api = useApi();
+  const { state } = useSession();
+  const admin = isMachineAdmin(state.status === 'signed-in' ? state.session : null);
+  const projects = useLoad('projects', () => api.listProjects());
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const p = projects.data?.find((x) => x.name === project);
+  if (!p || p.state === 'running') return null;
+  async function start() {
+    setBusy(true);
+    setError(null);
+    try {
+      await api.updateProject(project, { state: 'running' });
+      projects.reload();
+      onStarted();
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : 'That did not work. Try again.');
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <Alert tone="info">
+      <Inline justify="between" wrap>
+        <span>{error ?? `This is off because the project ${project} is ${p.state}. Its data is kept.`}</span>
+        {admin && <Button size="sm" icon={<Icons.Play />} disabled={busy} onClick={() => void start()}>{`Start ${project}`}</Button>}
+      </Inline>
+    </Alert>
+  );
+}
+
 /** Created and last-changed times, beside the title. */
 function Overview({ r, canReveal }: { r: Resource; canReveal: boolean }) {
   const api = useApi();
@@ -712,7 +751,7 @@ function Overview({ r, canReveal }: { r: Resource; canReveal: boolean }) {
   // A bucket outside has one address and its owner's keys: what those rows say of a local one isn't true of it.
   const outsideBucket = r.kind === 'bucket' && Boolean((r.spec as BucketSpec).external);
   const facts: [string, string][] = Object.entries(r.outputs)
-    .filter(([k]) => !HIDDEN_OUTPUTS.has(k) && !(outsideBucket && (k === 'internalEndpoint' || k === 'credentialsSecret')))
+    .filter(([k]) => !HIDDEN_OUTPUTS.has(k) && !(k === 'engine' && (r.kind === 'database' || r.kind === 'cache')) && !(outsideBucket && (k === 'internalEndpoint' || k === 'credentialsSecret')))
     .map(([k, v]) => [OUTPUT_LABELS[k] ?? k, outputText(k, v)]);
   switch (r.kind) {
     case 'app': {
@@ -802,6 +841,11 @@ function Overview({ r, canReveal }: { r: Resource; canReveal: boolean }) {
         ['Replica check', l.healthCheck?.type === 'http' ? `HTTP ${l.healthCheck.path ?? '/'}` : 'TCP']);
       break;
     }
+    case 'channel': {
+      const c = r.spec as ChannelSpec;
+      facts.unshift(['Type', CHANNEL_WORDS[c.type][0]], ['Sends to', c.webhook ? new URL(c.webhook.url).host : c.email ? c.email.to.join(', ') : 'The address in its secret']);
+      break;
+    }
     case 'zone': {
       const z = r.spec as ZoneSpec;
       facts.unshift(['Zone', z.zone], ['Credentials secret', z.credentialsSecret]);
@@ -878,7 +922,7 @@ function Overview({ r, canReveal }: { r: Resource; canReveal: boolean }) {
   return (
     <Stack gap={4}>
       <Card as="section" title="Details">
-        <DetailList items={facts.map(([k, v]) => ({ label: k, hint: DETAIL_HELP[k], mono: isMono(k), copy: v && isCopyable(k) ? v : undefined,
+        <DetailList items={facts.map(([k, v]) => ({ label: k, hint: helpFor(r.kind, k), mono: isMono(k), copy: v && isCopyable(k) ? v : undefined,
           value: isSecretLabel(k) && secretIds.get(v) ? <Link to={`/secrets/${secretIds.get(v) ?? ''}`}>{v}</Link> : v }))} />
       </Card>
       {r.kind === 'alert' && <AlertSummary alert={r} />}

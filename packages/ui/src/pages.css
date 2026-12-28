@@ -13,8 +13,17 @@
 .es-stat-icon svg { width: 16px; height: 16px; }
 .es-stat-value { font-size: var(--es-text-2xl); font-weight: var(--es-weight-bold); letter-spacing: -0.01em; line-height: 1.1; font-variant-numeric: tabular-nums; }
 .es-stat-note { font-size: var(--es-text-sm); color: var(--es-subtle); }
+.es-stat-linked { position: relative; }
+.es-stat-linked .es-stat-note a::after { content: ''; position: absolute; inset: 0; border-radius: var(--es-r-lg); }
+.es-stat-linked .es-stat-note a:focus-visible { box-shadow: none; }
+.es-stat-linked .es-stat-note a:focus-visible::after { box-shadow: var(--es-focus); }
 .es-stat-bad .es-stat-value, .es-stat-bad .es-stat-icon { color: var(--es-bad-ink); }
 .es-stat-ok .es-stat-icon { color: var(--es-ok-ink); }
+
+@media (max-width: 640px) {
+  .es-stat-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .es-stat { padding: var(--es-s-3) var(--es-s-4); }
+}
 
 /* ── Columns ────────────────────────────────────────── */
 .es-columns { display: grid; gap: var(--es-s-4); align-items: start; min-width: 0; }

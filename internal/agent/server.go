@@ -389,6 +389,20 @@ func (s *Server) driverCalls() map[string]handler {
 			}
 			return done(d.Empty(ctx, in))
 		}),
+		"Tables": unary(func(ctx context.Context, a wireInput) ([]api.TableInfo, error) {
+			in, err := a.input()
+			if err != nil {
+				return nil, err
+			}
+			return d.Tables(ctx, in)
+		}),
+		"Rows": unary(func(ctx context.Context, a rowsArgs) (api.RowPage, error) {
+			in, err := a.In.input()
+			if err != nil {
+				return api.RowPage{}, err
+			}
+			return d.Rows(ctx, in, a.Query)
+		}),
 		"EnsureVolume": unary(func(ctx context.Context, a resourceArgs) (none, error) { return done(d.EnsureVolume(ctx, a.R)) }),
 		"DeleteVMLink": unary(func(ctx context.Context, a resourceArgs) (none, error) { return done(d.DeleteVMLink(ctx, a.R)) }),
 		"VolumeUsage":  unary(func(ctx context.Context, a resourceArgs) (int64, error) { return d.VolumeUsage(ctx, a.R) }),

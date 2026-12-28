@@ -162,7 +162,7 @@ func (a *app) finish(ctx context.Context, c *client.Client, r api.Resource, wait
 
 func (a *app) lsCmd() *cobra.Command {
 	var kind, machine string
-	var all bool
+	var all, services, running bool
 	cmd := &cobra.Command{
 		Use: "ls", Aliases: []string{"list"}, Short: "List resources", Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -173,20 +173,29 @@ func (a *app) lsCmd() *cobra.Command {
 					return err
 				}
 			}
-			return a.listWhere(cmd.Context(), client.ListOptions{Kind: k, AllProjects: all, Machine: machine})
+			var keep func(api.Resource) bool
+			if services || running {
+				keep = func(r api.Resource) bool {
+					return r.Kind.IsService() && (!running || api.ServiceState(r) == api.ServiceRunning)
+				}
+			}
+			return a.listWhere(cmd.Context(), client.ListOptions{Kind: k, AllProjects: all, Machine: machine}, keep)
 		},
 	}
 	cmd.Flags().StringVar(&kind, "kind", "", "only this kind")
 	cmd.Flags().StringVar(&machine, "machine", "", "only what runs on this machine")
 	cmd.Flags().BoolVarP(&all, "all-projects", "A", false, "every project you can see, with a PROJECT column")
+	cmd.Flags().BoolVar(&services, "services", false, "only what has a program that stays on: apps, databases, caches, VMs and the like")
+	cmd.Flags().BoolVar(&running, "running", false, "only services that run now")
 	return cmd
 }
 
 func (a *app) list(ctx context.Context, kind api.Kind, allProjects bool) error {
-	return a.listWhere(ctx, client.ListOptions{Kind: kind, AllProjects: allProjects})
+	return a.listWhere(ctx, client.ListOptions{Kind: kind, AllProjects: allProjects}, nil)
 }
 
-func (a *app) listWhere(ctx context.Context, o client.ListOptions) error {
+// listWhere lists resources; keep, when it isn't nil, says which of them.
+func (a *app) listWhere(ctx context.Context, o client.ListOptions, keep func(api.Resource) bool) error {
 	allProjects := o.AllProjects
 	c, err := a.client()
 	if err != nil {
@@ -195,6 +204,9 @@ func (a *app) listWhere(ctx context.Context, o client.ListOptions) error {
 	items, err := c.ListAll(ctx, o)
 	if err != nil {
 		return err
+	}
+	if keep != nil {
+		items = slices.DeleteFunc(items, func(r api.Resource) bool { return !keep(r) })
 	}
 	many, _ := a.manyMachines(ctx, c)
 	if a.output == "json" {
@@ -550,7 +562,7 @@ func (a *app) dbCmd() *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return a.action(cmd.Context(), api.KindDatabase, args[0], api.ActionRestart, restartWait)
 		}}
-	cmd.AddCommand(create, update, restart, a.dbDumpCmd(), a.dbLoadCmd())
+	cmd.AddCommand(create, update, restart, a.dbDumpCmd(), a.dbLoadCmd(), a.dbTablesCmd(), a.dbRowsCmd())
 	return cmd
 }
 

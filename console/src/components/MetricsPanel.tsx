@@ -24,13 +24,14 @@ function rangeWindow(range: RangeId): { from: number; to: number } {
 /** One chart with a headline: the newest value of its single series, or the series count. */
 function ChartCard({ title, unit, series, from, to }: { title: string; unit: MetricUnit; series: ChartSeries[]; from: number; to: number }) {
   const only = series.length === 1 ? series[0] : undefined;
+  // A sample is an average over some minutes: "0.5 failed" means that one failed in that time.
   const last = only?.points[only.points.length - 1];
   return (
     <Card padding="tight">
       <Stack gap={2}>
         <Inline justify="between" align="baseline" wrap>
           <Text size="sm" weight="semibold">{title}</Text>
-          {last && <Text size="lg" weight="bold" mono>{formatMetric(last.v, unit)}</Text>}
+          {last && <Text size="lg" weight="bold" mono>{formatMetric(unit === 'count' ? Math.ceil(last.v) : last.v, unit)}</Text>}
         </Inline>
         <LineChart title={title} series={series} from={from} to={to} format={(v) => formatMetric(v, unit)} empty="No data yet. The first sample comes within a minute." />
       </Stack>

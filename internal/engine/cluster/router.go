@@ -376,6 +376,22 @@ func (rt *Router) Empty(ctx context.Context, in engine.EnsureInput) error {
 	return d.Empty(ctx, in)
 }
 
+func (rt *Router) Tables(ctx context.Context, in engine.EnsureInput) ([]api.TableInfo, error) {
+	d, err := rt.of(in.Resource)
+	if err != nil {
+		return nil, err
+	}
+	return d.Tables(ctx, in)
+}
+
+func (rt *Router) Rows(ctx context.Context, in engine.EnsureInput, q api.RowQuery) (api.RowPage, error) {
+	d, err := rt.of(in.Resource)
+	if err != nil {
+		return api.RowPage{}, err
+	}
+	return d.Rows(ctx, in, q)
+}
+
 func (rt *Router) EnsureVolume(ctx context.Context, r *domain.Resource) error {
 	d, err := rt.of(r)
 	if err != nil {
